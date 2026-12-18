@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { blank, validate, calculate, id, today, day, sum, grams, total } from '../src/ledger.js'
+import { money, maxWithdrawal, allUnits } from '../src/ledger.js'
 import { demo } from './demo.js'
 function setup() {
   const db = blank()
@@ -276,5 +277,131 @@ test('impossible calendar dates are rejected with the date message', () => {
     const { db, record } = setup()
     record('Purchase', 1, { date })
     assert.throws(() => validate(db), { constructor: Error, message: 'Enter a valid date up to today.' })
+  }
+})
+test('money shows whole naira without decimals and other amounts with exactly two', () => {
+  assert.equal(money(250140), '₦2,501.40')
+  assert.equal(money(250100), '₦2,501')
+  assert.equal(money(250105), '₦2,501.05')
+  assert.equal(money(5), '₦0.05')
+  assert.equal(money(0), '₦0')
+  assert.equal(money(-250140), '−₦2,501.40')
+  assert.equal(money(2485000000), '₦24,850,000')
+})
+// The draft as the trade form builds it: same id when editing, so it keeps its place.
+const kg = (t, n) => ({ ...t, unit: 'kg', units: n })
+test('maxWithdrawal: a new sale can take the stock at its warehouse', () => {
+  const { db, record } = setup()
+  record('Purchase', 10)
+  record('Purchase', 5, { warehouse: 'b' })
+  const draft = { ...record('Sale', 1), id: 'draft' }
+  db.entries.pop()
+  assert.equal(maxWithdrawal(db, draft), 10000)
+  assert.equal(maxWithdrawal(db, { ...draft, warehouse: 'b' }), 5000)
+  assert.equal(maxWithdrawal(db, { ...draft, product: 'none' }), 0)
+})
+test('maxWithdrawal: a backdated sale only gets what later entries leave', () => {
+  const { db, record } = setup()
+  record('Purchase', 10, { date: day(today(), -10) })
+  record('Purchase', 6, { date: day(today(), -2) })
+  record('Sale', 7, { date: day(today(), -1) })
+  const draft = { ...record('Sale', 1, { date: day(today(), -5) }), id: 'draft' }
+  db.entries.pop()
+  // Current stock is 9 kg, but on day -5 only 10 kg exist and the later sale needs 7 of the 16.
+  assert.equal(validate(db).stock[0].qty, 9000)
+  assert.equal(maxWithdrawal(db, draft), 9000)
+  db.entries.push(kg(draft, 9000))
+  validate(db)
+  db.entries.at(-1).units = 9001
+  assert.throws(() => validate(db), /Insufficient/)
+  db.entries.pop()
+  // Before the first purchase nothing is available; on the same day as a new purchase, entry order
+  // puts the new draft last, so it can use that day's purchase.
+  assert.equal(maxWithdrawal(db, { ...draft, date: day(today(), -11) }), 0)
+  assert.equal(maxWithdrawal(db, { ...draft, date: day(today(), -2) }), 9000)
+})
+test('maxWithdrawal: editing a transfer whose stock was sold at the destination', () => {
+  const { db, record } = setup()
+  record('Purchase', 10, { date: day(today(), -3) })
+  const transfer = record('Transfer', 6, { date: day(today(), -2), to: 'b' })
+  record('Sale', 4, { date: day(today(), -1), warehouse: 'b' })
+  validate(db)
+  // Without the transfer the downstream sale fails, and current stock at a is only 4 kg.
+  assert.throws(() => calculate({ ...db, entries: db.entries.filter((e) => e.id !== transfer.id) }))
+  assert.equal(maxWithdrawal(db, transfer), 10000)
+  // A later loss at the source caps the transfer; the destination sale needs at least 4 kg.
+  record('Loss', 3, { date: day(today(), -1) })
+  assert.equal(maxWithdrawal(db, transfer), 7000)
+  assert.equal(maxWithdrawal(db, { ...transfer, to: 'a', warehouse: 'b' }), 0)
+})
+test('maxWithdrawal: an edited sale keeps its place among same-day entries', () => {
+  const { db, record } = setup()
+  record('Purchase', 5)
+  const sale = record('Sale', 2)
+  record('Purchase', 5)
+  record('Loss', 6)
+  // In place the sale sees only the first 5 kg and must leave 6 kg for the loss: 4 kg.
+  // A new sale goes after the loss, where 2 kg remain.
+  assert.equal(maxWithdrawal(db, sale), 4000)
+  assert.equal(maxWithdrawal(db, { ...sale, id: 'new' }), 2000)
+  db.entries.splice(3, 1)
+  assert.equal(maxWithdrawal(db, sale), 5000)
+  assert.equal(maxWithdrawal(db, { ...sale, id: 'new' }), 8000)
+})
+test('maxWithdrawal agrees with validate on random ledgers', () => {
+  let seed = 7
+  const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
+  const int = (a, b) => a + Math.floor(rand() * (b - a + 1))
+  const pick = (list) => list[int(0, list.length - 1)]
+  let checked = 0
+  for (let run = 0; run < 40; run++) {
+    const { db, record } = setup()
+    db.warehouses.push({ name: 'c', address: '', id: 'c' })
+    for (let step = 0; step < 25; step++) {
+      const type = rand() < 0.45 ? 'Purchase' : pick(['Sale', 'Transfer', 'Loss'])
+      const warehouse = pick(['a', 'b', 'c'])
+      const t = record(type, int(1, 40), {
+        date: day(today(), -int(0, 8)),
+        warehouse,
+        to: type === 'Transfer' ? pick(['a', 'b', 'c'].filter((w) => w !== warehouse)) : '',
+      })
+      try {
+        validate(db)
+      } catch {
+        db.entries.splice(db.entries.indexOf(t), 1)
+      }
+    }
+    const withdrawals = db.entries.filter((e) => e.type !== 'Purchase')
+    for (const t of [...withdrawals, { ...withdrawals[0], id: 'new' }].filter((x) => x?.type)) {
+      const at = (g) => {
+        const draft = kg(t, g)
+        const index = db.entries.findIndex((e) => e.id === t.id)
+        const entries = index < 0 ? [...db.entries, draft] : db.entries.with(index, draft)
+        try {
+          calculate({ ...db, entries })
+          return true
+        } catch {
+          return false
+        }
+      }
+      const max = maxWithdrawal(db, t)
+      if (max) assert.ok(at(max) && !at(max + 1), 'max ' + max)
+      else assert.ok(!at(1), 'zero') // a new draft goes last, so 1 g works whenever anything does
+      if (t.id !== 'new') assert.ok(max >= grams(t), 'existing quantity stays valid')
+      checked++
+    }
+  }
+  assert.ok(checked > 100, 'checked ' + checked)
+})
+test('allUnits keeps whole bags or tonnes, else switches to kilograms', () => {
+  assert.deepEqual(allUnits(150000, 'bags', 50), { unit: 'bags', units: 3000 })
+  assert.deepEqual(allUnits(120000, 'bags', 50), { unit: 'kg', units: 120000 })
+  assert.deepEqual(allUnits(30000, 'bags', 50), { unit: 'kg', units: 30000 })
+  assert.deepEqual(allUnits(2500000, 't', 50), { unit: 't', units: 2500 })
+  assert.deepEqual(allUnits(2500500, 't', 50), { unit: 'kg', units: 2500500 })
+  assert.deepEqual(allUnits(1234, 'kg', 50), { unit: 'kg', units: 1234 })
+  for (const [g, unit, bag] of [[150000, 'bags', 50], [2500000, 't'], [1234, 'kg']]) {
+    const r = allUnits(g, unit, bag)
+    assert.equal(grams({ ...r, bag }), g)
   }
 })

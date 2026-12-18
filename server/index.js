@@ -4,7 +4,11 @@ import { mkdirSync } from 'node:fs'
 import { blank, validate } from '../src/ledger.js'
 import { demo } from './demo.js'
 
-const KEEP = 50 // snapshots kept per workspace
+// History retention: the newest KEEP snapshots, trimmed further so they total at most HISTORY_BYTES,
+// but never fewer than MIN_KEEP. A ledger near the 20 MB request limit would otherwise keep ~1 GB.
+const KEEP = 50
+const MIN_KEEP = 5
+const HISTORY_BYTES = Number(process.env.HISTORY_BYTES) || 200 * 1024 * 1024
 const dir = process.env.DATA_DIR || 'data'
 mkdirSync(dir, { recursive: true })
 const db = new DatabaseSync(dir + '/ledger.sqlite')
@@ -16,12 +20,24 @@ db.exec(
 db.exec(`CREATE TABLE IF NOT EXISTS history (
   name TEXT NOT NULL, version INTEGER NOT NULL, saved_at TEXT NOT NULL, label TEXT NOT NULL,
   entries INTEGER NOT NULL, ledger TEXT NOT NULL, PRIMARY KEY (name, version))`)
+// `size` (UTF-8 bytes of the snapshot) arrived after `history`; add and backfill it once, so pruning
+// never has to read the snapshots themselves.
+if (!db.prepare('PRAGMA table_info(history)').all().some((c) => c.name === 'size')) {
+  db.exec('ALTER TABLE history ADD COLUMN size INTEGER')
+  db.exec('UPDATE history SET size = length(CAST(ledger AS BLOB)) WHERE size IS NULL')
+}
 const get = db.prepare('SELECT version, ledger FROM workspaces WHERE name=?')
 const update = db.prepare('UPDATE workspaces SET version=version+1, ledger=? WHERE name=? AND version=?')
-const record = db.prepare('INSERT OR IGNORE INTO history VALUES (?,?,?,?,?,?)')
-const prune = db.prepare(
-  'DELETE FROM history WHERE name=? AND version NOT IN (SELECT version FROM history WHERE name=? ORDER BY version DESC LIMIT ?)',
+const record = db.prepare(
+  'INSERT OR IGNORE INTO history (name, version, saved_at, label, entries, ledger, size) VALUES (?,?,?,?,?,?,?)',
 )
+// Newest first: drop a snapshot beyond the KEEP newest, or beyond MIN_KEEP once the running total
+// of newer snapshots (itself included) exceeds HISTORY_BYTES.
+const prune = db.prepare(`DELETE FROM history WHERE name=? AND version IN (
+  SELECT version FROM (
+    SELECT version, ROW_NUMBER() OVER newest AS n, SUM(size) OVER newest AS total
+    FROM history WHERE name=? WINDOW newest AS (ORDER BY version DESC ROWS UNBOUNDED PRECEDING))
+  WHERE n > ? OR (n > ? AND total > ?))`)
 const list = db.prepare(
   'SELECT version, saved_at, label, entries FROM history WHERE name=? ORDER BY version DESC',
 )
@@ -39,13 +55,16 @@ function transaction(fn) {
   }
 }
 const entriesOf = (text) => JSON.parse(text).entries?.length || 0
-// Save a new version and its snapshot atomically.
+const bytes = (text) => Buffer.byteLength(text, 'utf8')
+// Save a new version and its snapshot atomically. The ledger is serialized once (or not at all when
+// the caller already has its text) and the same string feeds both rows.
 // Returns the new version, or 0 if `version` is stale.
 function commit(key, version, ledger, label, text = JSON.stringify(ledger)) {
   return transaction(() => {
     if (!update.run(text, key, version).changes) return 0
-    record.run(key, version + 1, new Date().toISOString(), label, ledger.entries.length, text)
-    prune.run(key, key, KEEP)
+    const at = new Date().toISOString()
+    record.run(key, version + 1, at, label, ledger.entries.length, text, bytes(text))
+    prune.run(key, key, KEEP, MIN_KEEP, HISTORY_BYTES)
     return version + 1
   })
 }
@@ -63,7 +82,7 @@ for (const [key, create] of [
     // Seeds history for new workspaces and for data files created before history existed.
     const { version, ledger } = get.get(key)
     const label = version === 1 ? 'Workspace created' : 'Earliest saved version'
-    record.run(key, version, new Date().toISOString(), label, entriesOf(ledger), ledger)
+    record.run(key, version, new Date().toISOString(), label, entriesOf(ledger), ledger, bytes(ledger))
   })
 }
 

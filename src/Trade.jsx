@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, Printer, Trash2, ArrowRight, Plus, Copy } from 'lucide-react'
 import { today, id, money, displayDate, grams, total, sum, calculate, num } from './ledger'
-import { Modal, Submit, Select, useApp, weight, quantity, partners, Summary, Status } from './ui'
+import { maxWithdrawal, allUnits } from './ledger'
+import { Context, Modal, Submit, Select, useApp, weight, quantity, partners } from './ui'
+import { Summary, Status } from './ui'
 const entriesOf = (list, entry) => list.map((e) => (e.id === entry.id ? entry : e))
 const val = (n) => Math.round(Number(n) * 100)
 // Integer fields are stored scaled (units ×1000, prices in kobo); inputs keep the typed text.
@@ -9,6 +11,8 @@ const scales = { units: 1000, bag: 1, rate: 100, fee: 100 }
 const shown = (t) =>
   Object.fromEntries(Object.entries(scales).map(([k, s]) => [k, t[k] ? String(t[k] / s) : '']))
 const stopWheel = (e) => e.currentTarget.blur()
+const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const refOf = (entryId) => 'TX-' + entryId.slice(0, 8).toUpperCase()
 function Pick({ label, list, value, change, allowNew }) {
   return (
     <label>
@@ -25,7 +29,8 @@ function Pick({ label, list, value, change, allowNew }) {
   )
 }
 export function Trade({ type, row, copy, contact = '', product = '', warehouse }) {
-  const { db, stock, save, fail } = useApp()
+  const app = useApp(),
+    { db, save, fail } = app
   const original = db.entries.find((e) => e.id === row?.id)
   const role = partners[type],
     buy = type === 'Purchase'
@@ -62,7 +67,13 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
     [phone, setPhone] = useState('')
   const [payment, setPayment] = useState('Paid'),
     [partial, setPartial] = useState('')
-  const patch = (fields) => set({ ...t, ...fields })
+  const quantityRef = useRef(),
+    shortfallRef = useRef()
+  // Any change to the form makes an earlier save error stale.
+  const patch = (fields) => {
+    fail('')
+    set({ ...t, ...fields })
+  }
   const field = (k) => ({ value: t[k] ?? '', onChange: (e) => patch({ [k]: e.target.value }) })
   const number = (k) => ({
     type: 'number',
@@ -81,21 +92,14 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
   const qty = grams(t),
     valid = Number.isSafeInteger(qty) && qty > 0
   const value = Number.isSafeInteger(t.units) && Number.isSafeInteger(t.rate) ? total(t) : 0
-  // Stock at the source warehouse excluding this entry (an edited sale must not count itself).
+  // The most this entry can take at its date, warehouse and product while every later entry (e.g.
+  // sales from a transferred lot) still has its stock. An edit keeps its place in entry order.
+  // Only recomputed when one of these fields changes, not on each quantity keystroke.
+  const dated = /^\d{4}-\d\d-\d\d$/.test(t.date || '')
   const available = useMemo(() => {
-    const at = (list) =>
-      sum(
-        list.find((p) => p.id === t.product)?.batches.filter((l) => l.warehouse === t.warehouse) ||
-          [],
-        (l) => l.qty,
-      )
-    if (!original) return at(stock)
-    try {
-      return at(calculate({ ...db, entries: db.entries.filter((e) => e.id !== t.id) }).stock)
-    } catch {
-      return at(stock)
-    }
-  }, [db, stock, t.product, t.warehouse])
+    if (buy || !t.product || t.product === 'new' || !t.warehouse || !dated) return 0
+    return maxWithdrawal(db, { ...t, contact: '', to: t.to || '' })
+  }, [db, buy, dated, t.id, t.type, t.product, t.warehouse, t.to, t.date])
   // Dry run of the whole ledger with the draft: catches backdated shortfalls and gives FIFO cost.
   const check = useMemo(() => {
     if (!t.product || t.product === 'new' || !valid || (buy && !original)) return null
@@ -107,20 +111,29 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
       }
       return { row: calculate(data).rows.find((r) => r.id === t.id) }
     } catch (e) {
-      const ref = 'TX-' + t.id.slice(0, 8).toUpperCase()
-      return { error: e.message.replace(ref, 'this ' + type.toLowerCase()) }
+      // A transfer too small for what is taken later from its destination: say how much is needed.
+      // (Only for later dates; a same-day or earlier shortfall does not depend on this quantity.)
+      const later = db.entries.find((x) => x.id === e.entry)?.date > t.date
+      const floor =
+        type === 'Transfer' && e.warehouse === t.to && later && e.shortfall
+          ? ' Transfer at least ' + weight(qty + e.shortfall) + '.'
+          : ''
+      return { error: friendly(e.message) + floor }
     }
   }, [db, t])
-  const over = !buy && valid && t.product && qty > available
+  // Errors name this draft by its reference, which the user has not seen yet.
+  function friendly(message) {
+    return message && message.replaceAll(refOf(t.id), 'this ' + type.toLowerCase())
+  }
+  const over = !buy && valid && !!t.product && dated && qty > available
+  const here = db.warehouses.find((w) => w.id === t.warehouse)?.name || 'this warehouse'
+  const when = t.date && t.date !== today() ? ' on ' + displayDate(t.date) : ''
   function useAll() {
-    // Keep bags or tonnes when the stock divides evenly, otherwise switch to kilograms.
-    const factor = t.unit === 'bags' ? t.bag : t.unit === 't' ? 1000 : 1,
-      exact = available / factor
-    const keep = Number.isInteger(exact) && (t.unit !== 'bags' || exact % 1000 === 0)
-    const unit = keep ? t.unit : 'kg',
-      units = keep ? exact : available
-    set({ ...t, unit, units })
+    // Keep whole bags or tonnes when the quantity allows, otherwise switch to kilograms.
+    const { unit, units } = allUnits(available, t.unit, t.bag)
+    patch({ unit, units })
     setText({ ...text, units: String(units / 1000) })
+    quantityRef.current?.focus()
   }
   const perKg =
     role && t.rate > 0 && t.unit !== 'kg' && (t.unit === 't' || t.bag > 0)
@@ -128,6 +141,22 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
       : 0
   function submit(e) {
     e.preventDefault()
+    // The dry run already knows this would be rejected: point at the explanation instead.
+    if (over || check?.error) {
+      fail('')
+      const note = shortfallRef.current
+      note?.scrollIntoView({ block: 'nearest' })
+      if (over) quantityRef.current?.focus()
+      else note?.focus()
+      return
+    }
+    // Name the clash here; validate() can only say "This name is already in use."
+    const taken = (what, name) =>
+      `A ${what} named “${name.trim()}” already exists. Select it from the ${what} list instead.`
+    if (t.contact === 'new' && db.contacts.some((c) => c.role === role && same(c.name, newContact)))
+      return fail(taken(role.toLowerCase(), newContact))
+    if (t.product === 'new' && db.products.some((p) => same(p.name, newProduct)))
+      return fail(taken('product', newProduct))
     const data = structuredClone(db),
       entry = { ...t }
     if (type !== 'Transfer') entry.to = ''
@@ -156,231 +185,245 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
     }
     save(data, type + (original ? ' updated' : ' recorded'))
   }
-  const here = db.warehouses.find((w) => w.id === t.warehouse)?.name || 'this warehouse'
+  const shortId = 'shortfall-' + t.id
   return (
-    <Modal title={(original ? 'Edit ' : 'Record ') + type.toLowerCase()} wide>
-      <form onSubmit={submit}>
-        <div className="fields">
-          {role && (
+    <Context.Provider value={{ ...app, error: friendly(app.error) }}>
+      <Modal title={(original ? 'Edit ' : 'Record ') + type.toLowerCase()} wide>
+        <form onSubmit={submit}>
+          <div className="fields">
+            {role && (
+              <Pick
+                label={role}
+                list={db.contacts.filter((c) => c.role === role)}
+                allowNew
+                value={t.contact}
+                change={(contact) => patch({ contact })}
+              />
+            )}
+            <label>
+              Date
+              <input type="date" {...field('date')} max={today()} required />
+            </label>
+            {t.contact === 'new' && (
+              <>
+                <label>
+                  {role} name
+                  <input
+                    required
+                    maxLength={80}
+                    value={newContact}
+                    onChange={(e) => setContact(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Phone (optional)
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    placeholder="+234"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
             <Pick
-              label={role}
-              list={db.contacts.filter((c) => c.role === role)}
-              allowNew
-              value={t.contact}
-              change={(contact) => patch({ contact })}
+              label="Product"
+              list={db.products}
+              value={t.product}
+              change={(product) => patch({ product })}
+              allowNew={buy}
             />
-          )}
-          <label>
-            Date
-            <input type="date" {...field('date')} max={today()} required />
-          </label>
-          {t.contact === 'new' && (
-            <>
+            {t.product === 'new' && (
               <label>
-                {role} name
+                Product name
                 <input
                   required
                   maxLength={80}
-                  value={newContact}
-                  onChange={(e) => setContact(e.target.value)}
+                  value={newProduct}
+                  onChange={(e) => setProduct(e.target.value)}
+                  placeholder="e.g. Maize"
                 />
               </label>
-              <label>
-                Phone (optional)
-                <input
-                  type="tel"
-                  maxLength={40}
-                  placeholder="+234"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                />
-              </label>
-            </>
-          )}
-          <Pick
-            label="Product"
-            list={db.products}
-            value={t.product}
-            change={(product) => patch({ product })}
-            allowNew={buy}
-          />
-          {t.product === 'new' && (
+            )}
+            <Pick
+              label={type === 'Transfer' ? 'From warehouse' : 'Warehouse'}
+              list={db.warehouses}
+              value={t.warehouse}
+              change={(warehouse) => patch({ warehouse, to: t.to === warehouse ? '' : t.to })}
+            />
+            {type === 'Transfer' && (
+              <Pick
+                label="To warehouse"
+                list={db.warehouses.filter((x) => x.id !== t.warehouse)}
+                value={t.to}
+                change={(to) => patch({ to })}
+              />
+            )}
+            {!buy && (
+              <div
+                id={over ? shortId : undefined}
+                ref={over ? shortfallRef : undefined}
+                className={'note full' + (over ? ' warn' : '')}
+                role={over ? 'alert' : undefined}
+              >
+                {!db.products.length ? (
+                  'Record a purchase first to bring stock into your warehouse.'
+                ) : !t.product ? (
+                  'Select a product to see available stock.'
+                ) : !dated ? (
+                  'Enter the date to see available stock.'
+                ) : over ? (
+                  <span className="pair">
+                    <span>
+                      Only {weight(available)} available at {here}
+                      {when}. Reduce the quantity
+                      {available ? '' : ' or choose another warehouse or date'}.
+                    </span>
+                    {available > 0 && (
+                      <button type="button" className="link" onClick={useAll}>
+                        Use all available
+                      </button>
+                    )}
+                  </span>
+                ) : (
+                  <span className="pair">
+                    <span>
+                      Available at {here}
+                      {when} · {weight(available)}
+                    </span>
+                    {available > 0 && valid && qty < available && (
+                      <button type="button" className="link" onClick={useAll}>
+                        Use all available
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
             <label>
-              Product name
+              Quantity
               <input
-                required
-                maxLength={80}
-                value={newProduct}
-                onChange={(e) => setProduct(e.target.value)}
-                placeholder="e.g. Maize"
+                {...number('units')}
+                ref={quantityRef}
+                aria-describedby={over ? shortId : undefined}
+                aria-invalid={over || undefined}
+                step={t.unit === 'bags' ? 1 : 0.001}
+                min={t.unit === 'bags' ? 1 : 0.001}
               />
             </label>
-          )}
-          <Pick
-            label={type === 'Transfer' ? 'From warehouse' : 'Warehouse'}
-            list={db.warehouses}
-            value={t.warehouse}
-            change={(warehouse) => patch({ warehouse, to: t.to === warehouse ? '' : t.to })}
-          />
-          {type === 'Transfer' && (
-            <Pick
-              label="To warehouse"
-              list={db.warehouses.filter((x) => x.id !== t.warehouse)}
-              value={t.to}
-              change={(to) => patch({ to })}
-            />
-          )}
-          {!buy && (
-            <div className={'note full' + (over ? ' warn' : '')} role={over ? 'alert' : undefined}>
-              {!db.products.length ? (
-                'Record a purchase first to bring stock into your warehouse.'
-              ) : !t.product ? (
-                'Select a product to see available stock.'
-              ) : over ? (
-                <span className="pair">
-                  <span>
-                    Only {weight(available)} available at {here}. Reduce the quantity
-                    {available ? '' : ' or choose another warehouse'}.
-                  </span>
-                  {available > 0 && (
-                    <button type="button" className="link" onClick={useAll}>
-                      Use all available
-                    </button>
-                  )}
-                </span>
-              ) : (
-                <span className="pair">
-                  <span>
-                    Available at {here} · {weight(available)}
-                  </span>
-                  {available > 0 && valid && qty < available && (
-                    <button type="button" className="link" onClick={useAll}>
-                      Use all available
-                    </button>
-                  )}
-                </span>
-              )}
+            <label>
+              Unit
+              <Select
+                aria-label="Unit"
+                {...field('unit')}
+                options={[
+                  { id: 'kg', name: 'Kilograms (kg)' },
+                  { id: 'bags', name: 'Bags' },
+                  { id: 't', name: 'Tonnes (t)' },
+                ]}
+              />
+            </label>
+            {t.unit === 'bags' && (
+              <label>
+                Weight per bag (kg)
+                <input {...number('bag')} max={1000} />
+              </label>
+            )}
+            {role && (
+              <>
+                <label>
+                  Price per {t.unit === 'bags' ? 'bag' : t.unit} (₦)
+                  <input {...number('rate')} />
+                  {perKg > 0 && <small className="hint">≈ {money(perKg)} per kg</small>}
+                </label>
+                <label>
+                  Transport cost (₦)
+                  <input {...number('fee')} required={false} min="0" />
+                </label>
+                {!original && (
+                  <>
+                    <label>
+                      Payment status
+                      <Select
+                        aria-label="Payment status"
+                        value={payment}
+                        onChange={(e) => setPayment(e.target.value)}
+                        options={['Paid', 'Partial', 'Unpaid']}
+                      />
+                    </label>
+                    {payment === 'Partial' && (
+                      <label>
+                        Amount paid (₦)
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step=".01"
+                          min=".01"
+                          max={value > 1 ? (value - 1) / 100 : undefined}
+                          required
+                          value={partial}
+                          onWheel={stopWheel}
+                          onChange={(e) => setPartial(e.target.value)}
+                        />
+                        {value > 0 && val(partial) > 0 && val(partial) < value && (
+                          <small className="hint">Balance {money(value - val(partial))}</small>
+                        )}
+                      </label>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+            <label className="full">
+              Notes (optional)
+              <input
+                {...field('note')}
+                maxLength={500}
+                placeholder="Vehicle, waybill, grade or other details"
+              />
+            </label>
+          </div>
+          {check?.error && !over && (
+            <div className="note warn" role="alert" ref={shortfallRef} tabIndex={-1}>
+              {check.error}
             </div>
           )}
-          <label>
-            Quantity
-            <input
-              {...number('units')}
-              step={t.unit === 'bags' ? 1 : 0.001}
-              min={t.unit === 'bags' ? 1 : 0.001}
-            />
-          </label>
-          <label>
-            Unit
-            <Select
-              aria-label="Unit"
-              {...field('unit')}
-              options={[
-                { id: 'kg', name: 'Kilograms (kg)' },
-                { id: 'bags', name: 'Bags' },
-                { id: 't', name: 'Tonnes (t)' },
-              ]}
-            />
-          </label>
-          {t.unit === 'bags' && (
-            <label>
-              Weight per bag (kg)
-              <input {...number('bag')} max={1000} />
-            </label>
-          )}
-          {role && (
-            <>
-              <label>
-                Price per {t.unit === 'bags' ? 'bag' : t.unit} (₦)
-                <input {...number('rate')} />
-                {perKg > 0 && <small className="hint">≈ {money(perKg)} per kg</small>}
-              </label>
-              <label>
-                Transport cost (₦)
-                <input {...number('fee')} required={false} min="0" />
-              </label>
-              {!original && (
-                <>
-                  <label>
-                    Payment status
-                    <Select
-                      aria-label="Payment status"
-                      value={payment}
-                      onChange={(e) => setPayment(e.target.value)}
-                      options={['Paid', 'Partial', 'Unpaid']}
-                    />
-                  </label>
-                  {payment === 'Partial' && (
-                    <label>
-                      Amount paid (₦)
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step=".01"
-                        min=".01"
-                        max={value > 1 ? (value - 1) / 100 : undefined}
-                        required
-                        value={partial}
-                        onWheel={stopWheel}
-                        onChange={(e) => setPartial(e.target.value)}
-                      />
-                      {value > 0 && val(partial) > 0 && val(partial) < value && (
-                        <small className="hint">Balance {money(value - val(partial))}</small>
-                      )}
-                    </label>
-                  )}
-                </>
-              )}
-            </>
-          )}
-          <label className="full">
-            Notes (optional)
-            <input
-              {...field('note')}
-              maxLength={500}
-              placeholder="Vehicle, waybill, grade or other details"
-            />
-          </label>
-        </div>
-        {check?.error && !over && (
-          <div className="note warn" role="alert">
-            {check.error}
-          </div>
-        )}
-        <div className="total">
-          <span>
-            {valid ? weight(qty) : '0 kg'}
-            {t.unit !== 'kg' && valid && (
-              <small className="hint"> · {quantity(t)}</small>
-            )}
-          </span>
-          {role && <strong>Total · {money(value)}</strong>}
-        </div>
-        {type === 'Sale' && check?.row && value > 0 && (
-          <div className="preview">
+          <div className="total">
             <span>
-              Estimated FIFO cost <b>{money(check.row.cost)}</b>
-            </span>
-            <span>
-              Gross profit{' '}
-              <b className={check.row.profit < 0 ? 'red' : ''}>{money(check.row.profit)}</b>
-              {value > 0 && (
-                <small className="hint">
-                  {' '}
-                  · {num(Math.round((check.row.profit / value) * 1000) / 10)}% margin
-                </small>
+              {valid ? weight(qty) : '0 kg'}
+              {t.unit !== 'kg' && valid && (
+                <small className="hint"> · {quantity(t)}</small>
               )}
             </span>
+            {role && <strong>Total · {money(value)}</strong>}
           </div>
-        )}
-        {original && (
-          <p>
-            Recorded payments stay unchanged. Editing a past entry recalculates stock and batch costs.
-          </p>
-        )}
-        <Submit label={original ? 'Save changes' : 'Record ' + type.toLowerCase()} />
-      </form>
-    </Modal>
+          {type === 'Sale' && check?.row && value > 0 && (
+            <div className="preview">
+              <span>
+                Estimated FIFO cost <b>{money(check.row.cost)}</b>
+              </span>
+              <span>
+                Gross profit{' '}
+                <b className={check.row.profit < 0 ? 'red' : ''}>{money(check.row.profit)}</b>
+                {value > 0 && (
+                  <small className="hint">
+                    {' '}
+                    · {num(Math.round((check.row.profit / value) * 1000) / 10)}% margin
+                  </small>
+                )}
+              </span>
+            </div>
+          )}
+          {original && (
+            <p>
+              Recorded payments stay unchanged. Editing a past entry recalculates stock and batch costs.
+            </p>
+          )}
+          <Submit label={original ? 'Save changes' : 'Record ' + type.toLowerCase()} />
+        </form>
+      </Modal>
+    </Context.Provider>
   )
 }
 export function Detail({ row }) {
@@ -391,6 +434,29 @@ export function Detail({ row }) {
     [amount, setAmount] = useState(String(r.due / 100)),
     [date, setDate] = useState(today())
   const [deleting, setDeleting] = useState(null)
+  // Focus handling around the inline confirmation, which replaces the buttons that opened it.
+  const opener = useRef(null),
+    confirmRef = useRef(),
+    addRef = useRef(),
+    headingRef = useRef(),
+    [refocus, setRefocus] = useState(null)
+  useEffect(() => {
+    if (deleting) confirmRef.current?.querySelector('button')?.focus()
+  }, [deleting])
+  useEffect(() => {
+    if (!refocus) return
+    const back = refocus.target
+    ;(back?.isConnected ? back : addRef.current || headingRef.current)?.focus()
+  }, [refocus])
+  function ask(what, e) {
+    opener.current = e.currentTarget
+    setPay(false)
+    setDeleting(what)
+  }
+  function cancelDelete() {
+    setDeleting(null)
+    setRefocus({ target: opener.current })
+  }
   const original = db.entries.find((e) => e.id === r.id)
   const uses = rows.flatMap((row) =>
     row.sources.filter((l) => l.source.id === r.id).map((l) => ({ ...l, source: row })),
@@ -403,9 +469,13 @@ export function Detail({ row }) {
       { keepOpen: true },
     )
     if (ok) {
+      // The control that was used (Save payment or Remove) is gone: land on Add payment, or the
+      // Payments heading when nothing is left to pay.
+      setRefocus({ target: null })
       setPay(false)
       setDeleting(null)
     }
+    return ok
   }
   function remove() {
     if (deleting === 'transaction')
@@ -489,13 +559,18 @@ export function Detail({ row }) {
       {!!r.value && (
         <>
           <div className="pair">
-            <h3>Payments</h3>
+            <h3 ref={headingRef} tabIndex={-1}>
+              Payments
+            </h3>
             {r.due > 0 && !pay && (
               <button
+                ref={addRef}
                 className="link"
                 onClick={() => {
+                  // Each new payment starts from today's date and the current balance.
                   setPay(true)
                   setAmount(String(r.due / 100))
+                  setDate(today())
                   setDeleting(null)
                 }}
               >
@@ -510,11 +585,8 @@ export function Detail({ row }) {
               <b>{money(p.amount)}</b>
               <button
                 className="icon"
-                aria-label="Remove payment"
-                onClick={() => {
-                  setPay(false)
-                  setDeleting(p.id)
-                }}
+                aria-label={'Remove payment of ' + money(p.amount) + ' on ' + displayDate(p.date)}
+                onClick={(e) => ask(p.id, e)}
               >
                 <Trash2 size={15} />
               </button>
@@ -559,7 +631,14 @@ export function Detail({ row }) {
                 </label>
               </div>
               <div className="actions">
-                <button type="button" className="btn" onClick={() => setPay(false)}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setPay(false)
+                    setRefocus({ target: null })
+                  }}
+                >
                   Cancel
                 </button>
                 <button disabled={busy} className="btn primary">
@@ -591,13 +670,18 @@ export function Detail({ row }) {
           </>
         )}
         {deleting ? (
-          <div className="confirm">
-            <p>
-              Remove this {deleting === 'transaction' ? 'transaction and its payments' : 'payment'}? This
-              cannot be undone.
+          <div
+            className="confirm"
+            role="alertdialog"
+            aria-labelledby={'confirm-' + r.id}
+            ref={confirmRef}
+          >
+            <p id={'confirm-' + r.id}>
+              Remove this {deleting === 'transaction' ? 'transaction and its payments' : 'payment'}?
+              You can undo this right after.
             </p>
             <div className="actions">
-              <button className="btn" onClick={() => setDeleting(null)}>
+              <button className="btn" onClick={cancelDelete}>
                 Cancel
               </button>
               <button disabled={busy} className="btn danger" onClick={remove}>
@@ -610,10 +694,7 @@ export function Detail({ row }) {
             <button
               className="icon red"
               aria-label="Delete transaction"
-              onClick={() => {
-                setPay(false)
-                setDeleting('transaction')
-              }}
+              onClick={(e) => ask('transaction', e)}
             >
               <Trash2 />
             </button>

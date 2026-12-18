@@ -4,7 +4,13 @@ export const sum = (rows, fn) => rows.reduce((a, b) => a + fn(b), 0)
 export const types = ['Purchase', 'Sale', 'Transfer', 'Loss']
 export const id = () => crypto.randomUUID()
 export const num = (n) => n.toLocaleString('en-NG', { maximumFractionDigits: 3 })
-export const money = (k) => (k < 0 ? '−' : '') + '₦' + num(Math.abs(k) / 100)
+// Whole naira show no decimals (₦2,501); anything else shows exactly two (₦2,501.40).
+const naira = (k) =>
+  (Math.abs(k) / 100).toLocaleString('en-NG', {
+    minimumFractionDigits: k % 100 ? 2 : 0,
+    maximumFractionDigits: k % 100 ? 2 : 0,
+  })
+export const money = (k) => (k < 0 ? '−' : '') + '₦' + naira(k)
 export const displayDate = (d, options = { day: 'numeric', month: 'short', year: 'numeric' }) =>
   new Date(d + 'T12:00Z').toLocaleDateString('en-GB', { ...options, timeZone: 'UTC' })
 export function blank() {
@@ -220,9 +226,19 @@ export function calculate(db) {
         for (const { source, qty, cost } of row.sources)
           open({ source, warehouse: t.to, qty, cost })
       // Build the message only on failure: Intl date/number formatting dominated calculate() time.
+      // The extra fields say which withdrawal failed and by how much, for maxWithdrawal() below.
       if (left)
-        throw new Error(
-          `Insufficient ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref}. Available: ${num((qty - left) / 1000)} kg.`,
+        throw Object.assign(
+          new Error(
+            `Insufficient ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref}. Available: ${num((qty - left) / 1000)} kg.`,
+          ),
+          {
+            entry: t.id,
+            warehouse: t.warehouse,
+            product: t.product,
+            position: rows.length,
+            shortfall: left,
+          },
         )
       if (t.type === 'Sale') row.profit = value - row.cost - t.fee
     }
@@ -236,4 +252,51 @@ export function calculate(db) {
     return { ...p, batches, qty: sum(batches, (l) => l.qty), cost: sum(batches, (l) => l.cost) }
   })
   return { rows: rows.reverse(), stock, lots: remaining, catalog }
+}
+
+// The most grams a draft withdrawal (Sale, Transfer or Loss; new or an edit of an existing entry)
+// can take at its date, warehouse and product while the whole ledger still validates, including
+// later entries that depend on that stock. A new draft goes last among its date (entry order); an
+// edit keeps its position. Returns 0 when no quantity works.
+//
+// Quantities in calculate() are linear in the draft quantity g: after the draft, stock at its
+// warehouse is base − g and at a transfer's destination base + g; everything else is unaffected.
+// So each later withdrawal of the product at the source caps g, the draft itself needs g ≤ its
+// opening stock, and destination withdrawals need g above some floor. Start from an upper bound and
+// let the first shortfall tell how far to come down (exactly onto that cap): a few calculate()
+// runs instead of a binary search over grams.
+export function maxWithdrawal(db, entry) {
+  const index = db.entries.findIndex((e) => e.id === entry.id)
+  const list = index < 0 ? [...db.entries, entry] : db.entries
+  const at = index < 0 ? list.length - 1 : index
+  // Processing position of the draft: date order, then entry order.
+  const position = list.filter(
+    (e, i) => e.date < entry.date || (e.date === entry.date && i < at),
+  ).length
+  let g = sum(db.entries, (e) =>
+    e.type === 'Purchase' && e.product === entry.product ? grams(e) : 0,
+  )
+  for (let tries = 0; g > 0 && tries <= list.length + 1; tries++) {
+    const draft = { ...entry, unit: 'kg', units: g, rate: 0, fee: 0, payments: [] }
+    try {
+      calculate({ ...db, entries: list.with(at, draft) })
+      return g
+    } catch (e) {
+      // A cap from the draft itself or a later withdrawal at the source: come down onto it.
+      // Anything else (a destination floor above a cap we already respect, an earlier or unrelated
+      // shortfall, or a non-stock error) means no quantity works.
+      const later = e.product === entry.product && e.position > position
+      if (e.entry === entry.id || (later && e.warehouse === entry.warehouse)) g -= e.shortfall
+      else return 0
+    }
+  }
+  return 0
+}
+// Quantity fields for "use all available": keep bags or tonnes when the amount is a whole number of
+// bags or kilograms, otherwise switch to kilograms (grams precision) so nothing is left behind.
+export function allUnits(available, unit, bag) {
+  if (unit === 'bags' && bag > 0 && available % (bag * 1000) === 0)
+    return { unit, units: available / bag }
+  if (unit === 't' && available % 1000 === 0) return { unit, units: available / 1000 }
+  return { unit: 'kg', units: available }
 }

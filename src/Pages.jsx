@@ -17,6 +17,7 @@ import {
 import { today, id, displayDate, sum, money, types, validate, day } from './ledger'
 import { references } from './insights'
 import { Aging, PriceTable, ProductPrices, VersionHistory } from './Features'
+import { Outstanding, Movements, exportTrades, plural } from './Features'
 import {
   Modal,
   Submit,
@@ -28,7 +29,6 @@ import {
   Export,
   Filter,
   Transactions,
-  tradeExport,
   NewTrade,
   matches,
   Empty,
@@ -54,10 +54,10 @@ export function History({ page }) {
       <div className="toolbar">
         <div>
           <h1>{page}</h1>
-          <p>{list.length} transactions</p>
+          <p>{plural(list.length, 'transaction')}</p>
         </div>
         <div className="actions">
-          <Export name={page} rows={tradeExport(list)} />
+          <Export name={page} rows={exportTrades(list)} />
           {type ? (
             <NewTrade type={type} />
           ) : (
@@ -262,7 +262,7 @@ export function Inventory() {
         <div className="cardHead">
           <h2>Transfers and losses</h2>
         </div>
-        <Transactions
+        <Movements
           rows={rows.filter((r) => !r.value && (!where || [r.warehouse, r.to].includes(where)))}
         />
       </article>
@@ -366,7 +366,7 @@ export function Directory({ page }) {
   )
 }
 export function Edit({ kind, item: stale, transfer }) {
-  const { db, save, busy, open } = useApp()
+  const { db, save, busy, open, fail } = useApp()
   const product = kind === 'Product',
     key = product ? 'products' : kind === 'Warehouse' ? 'warehouses' : 'contacts'
   const item = stale && (db[key].find((i) => i.id === stale.id) || stale)
@@ -376,6 +376,15 @@ export function Edit({ kind, item: stale, transfer }) {
   async function submit(e) {
     e.preventDefault()
     const data = Object.fromEntries(new FormData(e.target))
+    // Name the clash here; validate() can only say "This name is already in use."
+    const name = data.name.trim()
+    const taken = db[key].some(
+      (i) =>
+        i.id !== item?.id &&
+        (key !== 'contacts' || i.role === kind) &&
+        i.name.trim().toLowerCase() === name.toLowerCase(),
+    )
+    if (taken) return fail(`A ${kind.toLowerCase()} named “${name}” already exists. Use another name.`)
     const value = {
       id: item?.id || id(),
       name: data.name.trim(),
@@ -444,8 +453,7 @@ export function Edit({ kind, item: stale, transfer }) {
         {deleting ? (
           <div className="confirm">
             <p>
-              Delete {kind.toLowerCase()} {item.name}? You can undo this from the notification or
-              version history.
+              Delete {kind.toLowerCase()} {item.name}? You can undo this right after.
             </p>
             <div className="actions">
               <button type="button" className="btn" onClick={() => setDeleting(false)}>
@@ -616,7 +624,7 @@ export function Reports() {
           </p>
         </div>
         <div className="actions">
-          <Export rows={tradeExport(list)} name="report" />
+          <Export rows={exportTrades(list)} name="report" />
           <button className="btn primary" onClick={() => window.print()}>
             <Printer />
             Print report
@@ -706,7 +714,7 @@ export function Reports() {
         <div className="cardHead">
           <h2>Outstanding balances from this period</h2>
         </div>
-        <Transactions rows={list.filter((r) => r.due > 0)} />
+        <Outstanding rows={list.filter((r) => r.due > 0)} />
       </article>
       <Aging />
     </>
@@ -796,8 +804,9 @@ export function Settings() {
         {file && (
           <div className="confirm">
             <p>
-              Replace all records in this workspace with {file.profile.business} ({file.entries.length}{' '}
-              transactions)? The current records stay available under Version history.
+              Replace all records in this workspace with {file.profile.business} (
+              {plural(file.entries.length, 'transaction')})? The current records stay available under
+              Version history.
             </p>
             <div className="actions">
               <button className="btn" onClick={() => setFile(null)}>

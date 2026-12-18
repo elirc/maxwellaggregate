@@ -265,3 +265,18 @@ label.btn:has(.fileInput) {
   opacity: 0;
   cursor: pointer;
 }
+/* Reports: outstanding trades. Phones keep the reference, partner and amount owed. */
+.dueTable button.plain strong {
+  white-space: nowrap;
+}
+.mOnlyInline {
+  display: none;
+}
+@media screen and (max-width: 640px) {
+  .dueTable .mHideCol {
+    display: none;
+  }
+  .dueTable .mOnlyInline {
+    display: inline;
+  }
+}

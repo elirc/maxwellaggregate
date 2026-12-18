@@ -1,15 +1,184 @@
 // Contact statements, bulk payments, aging, price insights and version history (agent F).
 import React, { useEffect, useRef, useState } from 'react'
 import { Printer, HandCoins, History as Clock, RotateCcw, ArrowRight } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { today, id, displayDate, sum, money } from './ledger'
 import { aging, statement, priceStats, allocatePayment } from './insights'
-import { Modal, useApp, Summary, Empty } from './ui'
+import { Modal, useApp, Summary, Empty, Kind, weight, quantity } from './ui'
 import './features.css'
 
 export const toKobo = (n) => Math.round(Number(n) * 100)
 // Per-kg prices are kobo per kg; show a dash when there is no data.
 export const perKg = (k) => (k ? money(k) + '/kg' : '—')
 const contactOf = (db, item) => db.contacts.find((c) => c.id === item?.id) || item
+// "1 transaction", "3 transactions".
+export const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+// Where a trade happened; transfers read "From → To".
+export const route = (r) => r.location.name + (r.destination ? ' → ' + r.destination.name : '')
+
+// CSV rows for trades. Fields that do not apply stay blank rather than 0: transfers and losses have
+// no price, total, transport or payments; purchases have no FIFO cost; only sales have gross profit.
+export const exportTrades = (rows) =>
+  rows.map((r) => {
+    const trade = r.type === 'Purchase' || r.type === 'Sale'
+    const naira = (k, show = trade) => (show ? k / 100 : '')
+    return {
+      ID: r.ref,
+      Date: r.date,
+      Type: r.type,
+      Product: r.item.name,
+      Warehouse: r.location.name,
+      Destination: r.destination?.name || '',
+      Partner: r.person?.name || '',
+      Quantity: r.units / 1000,
+      Unit: r.unit,
+      'Weight (kg)': r.qty / 1000,
+      'Price (NGN)': naira(r.rate),
+      'Total (NGN)': naira(r.value),
+      'Transport (NGN)': naira(r.fee),
+      'Paid (NGN)': naira(r.paid),
+      'Due (NGN)': naira(r.due),
+      'FIFO cost (NGN)': naira(r.cost, r.type !== 'Purchase'),
+      'Gross profit (NGN)': naira(r.profit, r.type === 'Sale'),
+      Sources: r.sources
+        .map((l) => l.source.ref + ' ' + (l.source.person?.name || '') + ' ' + weight(l.qty))
+        .join(' / '),
+      Notes: r.note,
+    }
+  })
+
+// Shows the first `size` rows with a toggle for the rest.
+function useMore(rows, size = 12) {
+  const [all, setAll] = useState(false)
+  const shown = all ? rows : rows.slice(0, size)
+  const toggle =
+    rows.length > size ? (
+      <div className="pagination">
+        <button className="link" onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : 'Show all ' + rows.length}
+        </button>
+      </div>
+    ) : null
+  return [shown, toggle]
+}
+
+// Unpaid trades with what is still owed, newest first.
+export function Outstanding({ rows }) {
+  const { open } = useApp()
+  const [shown, toggle] = useMore(rows)
+  if (!rows.length) return <Empty>Nothing outstanding from this period</Empty>
+  return (
+    <>
+      <div className="scroll">
+        <table className="dueTable">
+          <thead>
+            <tr>
+              <th>Transaction</th>
+              <th>Partner</th>
+              <th className="mHideCol">Date</th>
+              <th className="num mHideCol">Total</th>
+              <th className="num mHideCol">Paid</th>
+              <th className="num">Outstanding</th>
+              <th>
+                <span className="sr">Open</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.id} onClick={() => open('detail', { row: r })}>
+                <td>
+                  <button
+                    className="plain"
+                    aria-label={`Open ${r.type.toLowerCase()} ${r.ref}, ${money(r.due)} outstanding`}
+                  >
+                    <strong>{r.ref}</strong>
+                  </button>
+                  <small className="sub">
+                    {r.type} · {r.item.name}
+                    <span className="mOnlyInline"> · {displayDate(r.date)}</span>
+                  </small>
+                </td>
+                <td>{r.person?.name}</td>
+                <td className="mHideCol">{displayDate(r.date)}</td>
+                <td className="num mHideCol">{money(r.value)}</td>
+                <td className="num mHideCol">{money(r.paid)}</td>
+                <td className="num">
+                  <strong>{money(r.due)}</strong>
+                </td>
+                <td>
+                  <ChevronRight size={16} />
+                </td>
+              </tr>
+            ))}
+            <tr className="totalRow">
+              <td colSpan={2}>Total · {plural(rows.length, 'trade')}</td>
+              <td className="mHideCol" />
+              <td className="num mHideCol">{money(sum(rows, (r) => r.value))}</td>
+              <td className="num mHideCol">{money(sum(rows, (r) => r.paid))}</td>
+              <td className="num">
+                <strong>{money(sum(rows, (r) => r.due))}</strong>
+              </td>
+              <td />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {toggle}
+    </>
+  )
+}
+
+// Transfers and losses, with the route of each transfer.
+export function Movements({ rows }) {
+  const { open } = useApp()
+  const [shown, toggle] = useMore(rows)
+  if (!rows.length) return <Empty>No transfers or losses recorded</Empty>
+  return (
+    <>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Product</th>
+              <th>Warehouse</th>
+              <th>Quantity</th>
+              <th>Date</th>
+              <th>
+                <span className="sr">Open</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.id} onClick={() => open('detail', { row: r })}>
+                <td>
+                  <button
+                    className="plain"
+                    aria-label={`Open ${r.type.toLowerCase()} ${r.ref}, ${r.item.name}, ${route(r)}`}
+                  >
+                    <Kind type={r.type} />
+                  </button>
+                </td>
+                <td>
+                  <strong>{r.item.name}</strong>
+                </td>
+                <td>{route(r)}</td>
+                <td>{quantity(r)}</td>
+                <td>{displayDate(r.date)}</td>
+                <td>
+                  <ChevronRight size={16} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {toggle}
+    </>
+  )
+}
 
 // Friendly West Africa Time timestamp, e.g. "Today, 14:05" or "12 Dec 2026, 09:30".
 export function savedAt(iso) {
@@ -451,8 +620,8 @@ export function VersionHistory() {
         )}
       </div>
       <p>
-        Every save is kept as a version (the latest 50). Restoring copies an older version into a new
-        one, so the current records stay in this list.
+        Every save is kept as a version (the latest 50, fewer for very large ledgers). Restoring copies
+        an older version into a new one, so the current records stay in this list.
       </p>
       {confirm === 'reset' && (
         <div className="confirm">
@@ -483,8 +652,7 @@ export function VersionHistory() {
               <span className="grow">
                 <b>{v.label || 'Version ' + v.version}</b>
                 <small className="sub">
-                  Version {v.version} · {savedAt(v.savedAt)} · {v.entries} transaction
-                  {v.entries === 1 ? '' : 's'}
+                  Version {v.version} · {savedAt(v.savedAt)} · {plural(v.entries, 'transaction')}
                 </small>
               </span>
               {v.current ? (

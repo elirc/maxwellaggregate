@@ -10,10 +10,10 @@ import { blank, validate } from '../src/ledger.js'
 
 // Each test runs its own server (TEST_SERVER may point at the release bundle) on an OS-assigned
 // port with its own data folder, so the tests can run concurrently.
-async function start(dir) {
+async function start(dir, env = {}) {
   const child = spawn(process.execPath, [process.env.TEST_SERVER || 'server/index.js'], {
     windowsHide: true,
-    env: { ...process.env, DATA_DIR: dir, PORT: '0', NODE_NO_WARNINGS: '1' },
+    env: { ...process.env, DATA_DIR: dir, PORT: '0', NODE_NO_WARNINGS: '1', ...env },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   const port = await new Promise((resolve, reject) => {
@@ -223,6 +223,59 @@ describe('API', { concurrency: true }, () => {
         // Workspaces keep separate histories.
         assert.equal((await server.history('demo')).length, 3)
       } finally {
+        await server.stop()
+      }
+    }),
+  )
+
+  test(
+    'history is capped by total size as well as count, keeping at least the newest 5',
+    workspace(async (dir) => {
+      // A history table from before the size column, with one oversized legacy snapshot.
+      const old = new DatabaseSync(join(dir, 'ledger.sqlite'))
+      old.exec(`CREATE TABLE history (
+        name TEXT NOT NULL, version INTEGER NOT NULL, saved_at TEXT NOT NULL, label TEXT NOT NULL,
+        entries INTEGER NOT NULL, ledger TEXT NOT NULL, PRIMARY KEY (name, version))`)
+      old.exec(
+        'CREATE TABLE workspaces (name TEXT PRIMARY KEY, version INTEGER NOT NULL, ledger TEXT NOT NULL)',
+      )
+      const legacy = JSON.stringify({ ...blank(), profile: { ...blank().profile, address: 'é'.repeat(250) } })
+      old.prepare('INSERT INTO workspaces VALUES (?,?,?)').run('business', 1, legacy)
+      old.prepare('INSERT INTO history VALUES (?,?,?,?,?,?)').run('business', 1, 'x', 'Old', 0, legacy)
+      old.close()
+      const ledger = demo()
+      const size = Buffer.byteLength(JSON.stringify(ledger))
+      // Room for exactly 8 demo-sized snapshots.
+      const server = await start(dir, { HISTORY_BYTES: String(size * 8 + 10) })
+      const check = new DatabaseSync(join(dir, 'ledger.sqlite'))
+      try {
+        const legacyRow = check.prepare('SELECT size FROM history WHERE version=1').get()
+        assert.equal(legacyRow.size, Buffer.byteLength(legacy)) // backfilled in bytes, not characters
+        let version = 1
+        for (let i = 0; i < 12; i++)
+          version = (await server.save('business', ledger, version, 'Save ' + i)).json.version
+        let versions = await server.history('business')
+        assert.deepEqual(
+          versions.map((v) => v.version),
+          [13, 12, 11, 10, 9, 8, 7, 6],
+        )
+        const total = check.prepare('SELECT SUM(size) AS n FROM history WHERE name=?').get('business').n
+        assert.ok(total <= size * 8 + 10)
+        // Once the newest 5 alone exceed the budget, exactly those 5 are kept.
+        const big = demo()
+        big.entries.forEach((e) => (e.note = 'n'.repeat(500)))
+        for (let i = 0; i < 3; i++)
+          version = (await server.save('business', big, version, 'Big ' + i)).json.version
+        versions = await server.history('business')
+        assert.ok(Buffer.byteLength(JSON.stringify(big)) * 3 + size * 2 > size * 8 + 10)
+        assert.deepEqual(
+          versions.map((v) => v.version),
+          [16, 15, 14, 13, 12],
+        )
+        // Workspaces are capped independently.
+        assert.equal((await server.history('demo')).length, 1)
+      } finally {
+        check.close()
         await server.stop()
       }
     }),
