@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react'
+import React, { createContext, useContext, useState, useEffect, useRef, useId } from 'react'
 import {
   X,
   ArrowDownLeft,
@@ -110,41 +110,121 @@ export function Filter({ value, onChange, placeholder }) {
     </div>
   )
 }
+// Fields that count as unsaved input: anything inside a <form>, except search boxes and opt-outs.
+const guarded = (el) =>
+  el?.closest?.('form') && el.type !== 'search' && !el.closest('[data-noguard]')
+// Dialog shell. Edits to form fields inside it are tracked, and closing (X, Esc, backdrop, Cancel)
+// asks "Discard changes?" inline instead of silently dropping input. Children see a guarded close().
+// Initial focus: [data-autofocus], else the first form field (fine pointers only), else the dialog.
 export function Modal({ title, children, wide = false }) {
-  const { close, error } = useApp()
-  const ref = useRef()
+  const app = useApp()
+  const { close, error, version, busy, reload } = app
+  const ref = useRef(),
+    section = useRef(),
+    keep = useRef(),
+    titleId = useId()
+  // Forms with unsaved edits. A form that is removed (e.g. a cancelled payment form) or reset no
+  // longer counts, so only input that would really be lost triggers the prompt.
+  const edited = useRef(new Set()),
+    [asking, ask] = useState(false)
+  const dirty = () => [...edited.current].some((f) => f.isConnected)
   useEffect(() => {
     const dialog = ref.current
     dialog.showModal()
+    const fine = !matchMedia('(pointer: coarse)').matches
+    const target =
+      dialog.querySelector('[data-autofocus]') ||
+      (fine &&
+        dialog.querySelector(
+          'form :is(input:not([type=hidden]):not([hidden]):not([type=file]), select, textarea):not(:disabled)',
+        ))
+    ;(target || section.current).focus({ preventScroll: true })
     return () => dialog.close()
   }, [])
   useEffect(() => {
     if (error) ref.current?.querySelector('.error')?.scrollIntoView({ block: 'nearest' })
   }, [error])
+  // A successful save (version changes) commits the edits, e.g. a payment saved with keepOpen.
+  useEffect(() => {
+    edited.current.clear()
+    ask(false)
+  }, [version])
+  useEffect(() => {
+    if (asking) {
+      keep.current?.focus()
+      keep.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [asking])
+  function request() {
+    if (busy) return
+    if (dirty()) ask(true)
+    else close()
+  }
+  function track(e) {
+    if (guarded(e.target)) edited.current.add(e.target.closest('form'))
+  }
   return (
     <dialog
-      aria-label={title}
+      aria-labelledby={titleId}
       className={wide ? 'wide' : ''}
       ref={ref}
+      onInput={track}
+      onChange={track}
+      onReset={(e) => edited.current.delete(e.target)}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        if (asking) ask(false)
+        else request()
+      }}
+      onClose={() => {
+        // The browser can force-close a dialog (e.g. repeated Esc); keep React state in step.
+        if (!ref.current?.isConnected) return
+        if (dirty()) {
+          ref.current.showModal()
+          ask(true)
+        } else close()
       }}
       onClick={(e) => {
-        if (e.target === ref.current) close()
+        if (e.target === ref.current) request()
       }}
     >
-      <section>
+      <section ref={section} tabIndex={-1}>
         <div className="modalHead">
-          <h2>{title}</h2>
-          <button className="icon" aria-label="Close" onClick={close}>
+          <h2 id={titleId}>{title}</h2>
+          <button className="icon" aria-label="Close" onClick={request}>
             <X />
           </button>
         </div>
-        {children}
+        <Context.Provider value={{ ...app, close: request }}>{children}</Context.Provider>
+        {asking && (
+          <div className="confirm discard" role="alertdialog" aria-label="Discard changes?">
+            <p>
+              <strong>Discard changes?</strong> The information you entered in this form has not been
+              saved.
+            </p>
+            <div className="actions">
+              <button ref={keep} className="btn" onClick={() => ask(false)}>
+                Keep editing
+              </button>
+              <button className="btn danger" onClick={close}>
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
         {error && (
           <div className="error" role="alert">
             {error}
+            {/another tab/.test(error) && reload && (
+              <button
+                className="btn"
+                onClick={async () => {
+                  if (await reload()) close()
+                }}
+              >
+                Reload latest records
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -177,11 +257,14 @@ export function NewTrade({ type, ...opts }) {
     </button>
   )
 }
-export function Empty({ children = 'No matching records' }) {
+export function Empty({ children = 'No matching records', action, Icon = PackageOpen }) {
   return (
     <div className="empty">
-      <PackageOpen size={28} />
-      {children}
+      <i>
+        <Icon size={24} />
+      </i>
+      <span>{children}</span>
+      {action}
     </div>
   )
 }
@@ -207,12 +290,23 @@ export function Transactions({ rows, short = false }) {
   const page = Math.min(p, Math.max(0, Math.ceil(rows.length / 12) - 1))
   if (!rows.length)
     return (
-      <Empty>{short ? 'Record a purchase to start tracking stock.' : 'No transactions found'}</Empty>
+      <Empty
+        action={
+          short && (
+            <button className="btn primary" onClick={() => open('trade', { type: 'Purchase' })}>
+              <Plus />
+              Record purchase
+            </button>
+          )
+        }
+      >
+        {short ? 'Record a purchase to start tracking stock.' : 'No transactions found'}
+      </Empty>
     )
   return (
     <>
       <div className="scroll">
-        <table>
+        <table className="txTable">
           <thead>
             <tr>
               <th>Type</th>
@@ -222,32 +316,51 @@ export function Transactions({ rows, short = false }) {
               <th>Amount</th>
               <th>Date</th>
               <th>Status</th>
-              <th />
+              <th>
+                <span className="sr">Open</span>
+              </th>
             </tr>
           </thead>
           <tbody>
-            {(short ? rows.slice(0, 5) : rows.slice(page * 12, page * 12 + 12)).map((r) => (
-              <tr key={r.id} onClick={() => open('detail', { row: r })}>
-                <td>
-                  <button className="plain">
-                    <Kind type={r.type} />
-                  </button>
-                </td>
-                <td>
-                  <strong>{r.item.name}</strong>
-                </td>
-                <td>{r.person?.name || r.destination?.name || r.location.name}</td>
-                <td>{quantity(r)}</td>
-                <td>
-                  <strong>{r.value ? money(r.value) : '—'}</strong>
-                </td>
-                <td>{displayDate(r.date)}</td>
-                <td>{r.value ? <Status status={r.status} /> : <Status status="Recorded" />}</td>
-                <td>
-                  <ChevronRight size={16} />
-                </td>
-              </tr>
-            ))}
+            {(short ? rows.slice(0, 5) : rows.slice(page * 12, page * 12 + 12)).map((r) => {
+              const party = r.person?.name || r.destination?.name || r.location.name
+              const status = r.value ? r.status : 'Recorded'
+              return (
+                <tr key={r.id} onClick={() => open('detail', { row: r })}>
+                  <td className="tType">
+                    <button
+                      className="plain"
+                      aria-label={'Open ' + r.type.toLowerCase() + ' ' + r.ref + ', ' + r.item.name}
+                    >
+                      <Kind type={r.type} />
+                    </button>
+                  </td>
+                  <td className="tProduct">
+                    <strong>{r.item.name}</strong>
+                    <small className="mOnly">
+                      {r.type} · {party}
+                      <br />
+                      {quantity(r)} · {displayDate(r.date)}
+                    </small>
+                  </td>
+                  <td className="mHide">{party}</td>
+                  <td className="mHide">{quantity(r)}</td>
+                  <td className="tAmount">
+                    <strong>{r.value ? money(r.value) : '—'}</strong>
+                    <span className="mOnly">
+                      <Status status={status} />
+                    </span>
+                  </td>
+                  <td className="mHide">{displayDate(r.date)}</td>
+                  <td className="mHide">
+                    <Status status={status} />
+                  </td>
+                  <td className="mHide">
+                    <ChevronRight size={16} />
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

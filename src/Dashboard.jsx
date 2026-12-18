@@ -8,8 +8,17 @@ import {
   Wallet,
   ArrowUpRight,
   ArrowDownRight,
+  HandCoins,
+  PackageX,
+  Trophy,
+  ListChecks,
+  CircleCheck,
+  Circle,
+  Plus,
+  ChevronRight,
 } from 'lucide-react'
 import { today, sum, money, num, displayDate, day } from './ledger'
+import { aging } from './insights'
 import { useApp, weight, Transactions, Select, NewTrade, Empty } from './ui'
 
 const green = '#148453',
@@ -112,7 +121,7 @@ function Metric({ data, field, title, Icon, color }) {
               <Trend size={14} />
               {Math.abs(diff).toFixed(1)}%
             </span>{' '}
-            vs last month
+            {field === 'stock' ? 'vs end of last month' : 'vs last month'}
           </>
         ) : field === 'stock' ? (
           'All warehouses'
@@ -147,7 +156,9 @@ function TradingChart() {
     return () => ro.disconnect()
   }, [])
   const data = series(rows, period),
-    maximum = Math.max(1, ...data.flatMap((d) => [d.sales, d.purchases]))
+    empty = data.every((d) => !d.sales && !d.purchases),
+    // With no trades, keep a readable ₦0–₦100k axis instead of fractions of a naira.
+    maximum = Math.max(empty ? 1e7 : 1, ...data.flatMap((d) => [d.sales, d.purchases]))
   const base = 10 ** Math.floor(Math.log10(maximum / 5)),
     step = base * ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * base * 5 >= maximum) || 10)
   const start = 50,
@@ -155,7 +166,7 @@ function TradingChart() {
     bottom = 181
   const x = (i) => start + ((end - start) * i) / (data.length - 1),
     y = (v) => bottom - ((bottom - 10) * v) / (step * 5)
-  const active = data[hover]
+  const active = empty ? null : data[hover]
   return (
     <article className="card chart">
       <div className="cardHead">
@@ -259,7 +270,8 @@ function TradingChart() {
             </g>
           )}
         </svg>
-        {active && (
+        {empty && <div className="plotEmpty">No purchases or sales in this period</div>}
+        {active && !empty && (
           <div className="tip" style={{ left: Math.max(0, Math.min(w - 178, x(hover) - 84)) }}>
             <strong>
               {active.label} · {active.key}
@@ -356,6 +368,292 @@ function Stock() {
     </article>
   )
 }
+// Onboarding for a fresh business workspace; each step is checked from the ledger itself.
+function GettingStarted() {
+  const { db, rows, go, open, workspace } = useApp()
+  const bought = rows.some((r) => r.type === 'Purchase')
+  const steps = [
+    {
+      title: 'Set your business profile',
+      text: 'Your business name, phone and address appear on printed receipts.',
+      done:
+        db.profile.business !== 'My business' || db.profile.name !== 'Owner' || !!db.profile.phone,
+      label: 'Open settings',
+      run: () => go('Settings'),
+    },
+    {
+      title: 'Set up your warehouses',
+      text: 'Rename the main warehouse or add the other places where you store goods.',
+      done: db.warehouses.length > 1 || db.warehouses[0].name !== 'Main warehouse',
+      label: 'Open warehouse',
+      run: () => go('Warehouse'),
+    },
+    {
+      title: 'Record your first purchase',
+      text: 'Bring stock in with the supplier, quantity and price. Add opening stock the same way.',
+      done: bought,
+      label: 'Record purchase',
+      run: () => open('trade', { type: 'Purchase' }),
+    },
+    {
+      title: 'Record your first sale',
+      text: 'Sell from a warehouse. CropLedger links each sale to its purchase batches (FIFO).',
+      done: rows.some((r) => r.type === 'Sale'),
+      label: 'Record sale',
+      run: () => open('trade', { type: 'Sale' }),
+      disabled: !bought,
+    },
+  ]
+  const done = steps.filter((s) => s.done).length
+  if (workspace === 'demo' || done === steps.length) return null
+  return (
+    <article className="card setup" aria-labelledby="setup-title">
+      <div className="cardHead">
+        <div>
+          <h2 id="setup-title">
+            <ListChecks size={20} />
+            Getting started
+          </h2>
+          <p>
+            {done} of {steps.length} done · set up your ledger in a few minutes
+          </p>
+        </div>
+        <div
+          className="progress"
+          role="progressbar"
+          aria-label="Setup progress"
+          aria-valuemin={0}
+          aria-valuemax={steps.length}
+          aria-valuenow={done}
+        >
+          <b style={{ width: (done / steps.length) * 100 + '%' }} />
+        </div>
+      </div>
+      <ol className="steps">
+        {steps.map((s, i) => (
+          <li key={s.title} className={s.done ? 'done' : ''}>
+            {s.done ? <CircleCheck className="tick" /> : <Circle className="tick" />}
+            <span>
+              <strong>
+                <span className="sr">{s.done ? 'Done: ' : 'Step ' + (i + 1) + ': '}</span>
+                {s.title}
+              </strong>
+              <small>{s.text}</small>
+            </span>
+            {!s.done && (
+              <button
+                className={'btn' + (steps.findIndex((x) => !x.done) === i ? ' primary' : '')}
+                disabled={s.disabled}
+                title={s.disabled ? 'Record a purchase first' : undefined}
+                onClick={s.run}
+              >
+                {s.label}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </article>
+  )
+}
+function Outstanding() {
+  const { rows, go, open } = useApp()
+  const { receivable, payable } = aging(rows)
+  const sides = [
+    ['To collect', receivable, 'Sale', 'buyer'],
+    ['To pay', payable, 'Purchase', 'supplier'],
+  ]
+  const top = [
+    ...receivable.contacts.map((c) => ({ ...c, side: 'collect' })),
+    ...payable.contacts.map((c) => ({ ...c, side: 'pay' })),
+  ]
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 4)
+  return (
+    <article className="card panel">
+      <div className="cardHead">
+        <h2>
+          <HandCoins size={19} />
+          Outstanding
+        </h2>
+        <button className="link" onClick={() => go('Reports')}>
+          Reports <ArrowRight size={15} />
+        </button>
+      </div>
+      <div className="owed">
+        {sides.map(([title, side, type, who]) => {
+          const trades = rows.filter((r) => r.type === type && r.due > 0).length
+          const overdue = side.total - side.buckets[0]
+          return (
+            <button key={title} className="plain" onClick={() => open('alerts')}>
+              <span>{title}</span>
+              <strong>{money(side.total)}</strong>
+              <small>
+                {side.contacts.length} {who + (side.contacts.length === 1 ? '' : 's')} · {trades} trade
+                {trades === 1 ? '' : 's'}
+              </small>
+              {overdue > 0 && <small className="late">30+ days: {money(overdue)}</small>}
+            </button>
+          )
+        })}
+      </div>
+      {top.length ? (
+        <div className="rank">
+          {top.map((c) => (
+            <button
+              key={c.side + c.contact.id}
+              className="plain"
+              onClick={() => open('statement', { item: c.contact })}
+            >
+              <span>
+                {c.contact.name}
+                <small>
+                  {c.side === 'collect' ? 'Buyer owes you' : 'You owe supplier'} · since{' '}
+                  {displayDate(c.oldest, { day: 'numeric', month: 'short' })}
+                </small>
+              </span>
+              <strong className={c.side === 'pay' ? 'pay' : ''}>{money(c.total)}</strong>
+              <ChevronRight size={16} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <Empty Icon={CircleCheck}>
+          {rows.some((r) => r.value) ? 'Every trade is fully paid.' : 'No open balances yet.'}
+        </Empty>
+      )}
+    </article>
+  )
+}
+function LowStock() {
+  const { stock, open, go } = useApp()
+  const low = stock
+    .filter((p) => p.qty <= p.threshold)
+    .sort((a, b) => a.qty / (a.threshold || 1) - b.qty / (b.threshold || 1))
+  return (
+    <article className="card panel">
+      <div className="cardHead">
+        <h2>
+          <PackageX size={19} />
+          Low stock
+          {!!low.length && <span className="count">{low.length}</span>}
+        </h2>
+        <button className="link" onClick={() => go('Warehouse')}>
+          Warehouse <ArrowRight size={15} />
+        </button>
+      </div>
+      {low.length ? (
+        <div className="rank">
+          {low.slice(0, 5).map((p) => (
+            <div key={p.id} className="stockRow">
+              <button className="plain" onClick={() => open('stock', { item: p })}>
+                <span>
+                  {p.name}
+                  <small>
+                    {p.qty ? weight(p.qty) + ' left' : 'Out of stock'}
+                    {p.threshold ? ' · alert at ' + weight(p.threshold) : ''}
+                  </small>
+                </span>
+                <span className="meter" aria-hidden="true">
+                  <b
+                    className={p.qty ? '' : 'out'}
+                    style={{ width: Math.min(100, (p.qty / (p.threshold || 1)) * 100) + '%' }}
+                  />
+                </span>
+              </button>
+              <button
+                className="btn small"
+                aria-label={'Record purchase of ' + p.name}
+                onClick={() => open('trade', { type: 'Purchase', product: p.id })}
+              >
+                <Plus />
+                Restock
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Empty Icon={CircleCheck}>
+          {stock.length
+            ? 'All products are above their low stock alerts.'
+            : 'Products appear here when stock falls to their alert level.'}
+        </Empty>
+      )}
+    </article>
+  )
+}
+function TopThisMonth() {
+  const { rows, stock, db, open } = useApp(),
+    [by, setBy] = useState('product')
+  const month = today().slice(0, 7)
+  const sales = rows.filter((r) => r.type === 'Sale' && r.date.startsWith(month))
+  const groups = new Map()
+  for (const r of sales) {
+    const key = by === 'product' ? r.product : r.contact
+    const g = groups.get(key) || { key, value: 0, qty: 0, profit: 0, count: 0 }
+    g.value += r.value
+    g.qty += r.qty
+    g.profit += r.profit
+    g.count++
+    groups.set(key, g)
+  }
+  const list = [...groups.values()].sort((a, b) => b.value - a.value).slice(0, 5)
+  const max = Math.max(1, ...list.map((g) => g.value))
+  return (
+    <article className="card panel">
+      <div className="cardHead">
+        <h2>
+          <Trophy size={19} />
+          Top this month
+        </h2>
+        <div className="segmented" role="group" aria-label="Rank by">
+          {[
+            ['product', 'Products'],
+            ['buyer', 'Buyers'],
+          ].map(([k, label]) => (
+            <button key={k} aria-pressed={by === k} onClick={() => setBy(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {list.length ? (
+        <div className="rank">
+          {list.map((g) => {
+            const item =
+              by === 'product'
+                ? stock.find((p) => p.id === g.key)
+                : db.contacts.find((c) => c.id === g.key)
+            return (
+              <button
+                key={g.key}
+                className="plain"
+                onClick={() => open(by === 'product' ? 'stock' : 'person', { item })}
+              >
+                <span>
+                  {item.name}
+                  <small>
+                    {by === 'product'
+                      ? weight(g.qty) + ' sold · ' + money(g.profit) + ' profit'
+                      : g.count + (g.count === 1 ? ' sale · ' : ' sales · ') + weight(g.qty)}
+                  </small>
+                  <span className="meter" aria-hidden="true">
+                    <b style={{ width: (g.value / max) * 100 + '%' }} />
+                  </span>
+                </span>
+                <strong>{money(g.value)}</strong>
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        <Empty action={db.products.length ? <NewTrade type="Sale" /> : null}>
+          No sales recorded yet this month.
+        </Empty>
+      )}
+    </article>
+  )
+}
 export default function Dashboard() {
   const { rows, db, go } = useApp(),
     data = series(rows, 'Last 12 months')
@@ -363,7 +661,9 @@ export default function Dashboard() {
     <>
       <div className="hero">
         <div>
-          <h1>Welcome back, {db.profile.name.trim().split(' ')[0]}</h1>
+          <h1>
+            {rows.length ? 'Welcome back' : 'Welcome'}, {db.profile.name.trim().split(' ')[0]}
+          </h1>
           <p>
             <CalendarDays size={16} />
             {displayDate(today(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
@@ -374,6 +674,7 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+      <GettingStarted />
       <div className="metrics">
         <Metric data={data} title="Stock on hand" field="stock" Icon={Warehouse} color="#11784c" />
         <Metric
@@ -389,6 +690,11 @@ export default function Dashboard() {
       <div className="charts">
         <TradingChart />
         <Stock />
+      </div>
+      <div className="panels">
+        <Outstanding />
+        <LowStock />
+        <TopThisMonth />
       </div>
       <article className="card">
         <div className="cardHead">
