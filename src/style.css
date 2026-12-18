@@ -660,6 +660,7 @@ main {
 }
 .scroll {
   overflow: auto;
+  position: relative; /* contains .sr labels inside tables so they cannot widen the page */
 }
 table {
   width: 100%;
