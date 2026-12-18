@@ -10,8 +10,13 @@ import {
   Download,
   Upload,
   Printer,
+  FileText,
+  HandCoins,
+  Trash2,
 } from 'lucide-react'
-import { today, id, displayDate, sum, money, types, validate } from './ledger'
+import { today, id, displayDate, sum, money, types, validate, day } from './ledger'
+import { references } from './insights'
+import { Aging, PriceTable, ProductPrices, VersionHistory } from './Features'
 import {
   Modal,
   Submit,
@@ -108,8 +113,10 @@ export function History({ page }) {
 }
 export function Inventory() {
   const { db, stock, open, rows } = useApp()
-  const [where, choose] = useState(''),
+  const [chosen, choose] = useState(''),
     [q, search] = useState('')
+  // A deleted warehouse must not stay selected.
+  const where = db.warehouses.some((w) => w.id === chosen) ? chosen : ''
   const list = stock
     .filter((p) => matches(q, p.name))
     .map((p) => {
@@ -331,7 +338,19 @@ export function Directory({ page }) {
                     <td>{c.count}</td>
                     <td>{money(c.value)}</td>
                     <td>{money(c.due)}</td>
-                    <td>
+                    <td className="rowActions">
+                      <button
+                        className="icon"
+                        aria-label={'Statement for ' + c.name}
+                        title="Statement"
+                        disabled={!c.count}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          open('statement', { item: db.contacts.find((a) => a.id === c.id) })
+                        }}
+                      >
+                        <FileText />
+                      </button>
                       <ChevronRight />
                     </td>
                   </tr>
@@ -346,11 +365,15 @@ export function Directory({ page }) {
     </>
   )
 }
-export function Edit({ kind, item, transfer }) {
-  const { db, save } = useApp()
+export function Edit({ kind, item: stale, transfer }) {
+  const { db, save, busy, open } = useApp()
   const product = kind === 'Product',
     key = product ? 'products' : kind === 'Warehouse' ? 'warehouses' : 'contacts'
-  function submit(e) {
+  const item = stale && (db[key].find((i) => i.id === stale.id) || stale)
+  const [deleting, setDeleting] = useState(false)
+  const uses = item ? references(db, item.id) : 0,
+    last = key === 'warehouses' && db.warehouses.length < 2
+  async function submit(e) {
     e.preventDefault()
     const data = Object.fromEntries(new FormData(e.target))
     const value = {
@@ -359,16 +382,30 @@ export function Edit({ kind, item, transfer }) {
       ...(product
         ? { threshold: Math.round(Number(data.threshold) * 1000) }
         : { address: data.address.trim() }),
-      ...(key === 'contacts' ? { phone: data.phone, role: kind } : {}),
+      ...(key === 'contacts' ? { phone: data.phone.trim(), role: kind } : {}),
     }
-    save(
+    const ok = await save(
       { ...db, [key]: item ? db[key].map((i) => (i.id === item.id ? value : i)) : [...db[key], value] },
       kind + (item ? ' updated' : ' added'),
     )
+    // Coming from "Transfer stock" with one warehouse: continue to the transfer form.
+    if (ok && transfer && !item) open('trade', { type: 'Transfer' })
+  }
+  function remove() {
+    save({ ...db, [key]: db[key].filter((i) => i.id !== item.id) }, kind + ' deleted')
   }
   return (
     <Modal title={(item ? 'Edit ' : 'Add ') + kind.toLowerCase()}>
       {transfer && <p>Add a second warehouse before transferring stock.</p>}
+      {item && (
+        <p className="hint">
+          {uses
+            ? `Used in ${uses} transaction${uses > 1 ? 's' : ''}, so it cannot be deleted.`
+            : last
+              ? 'This is your only warehouse, so it cannot be deleted.'
+              : 'Not used in any transaction.'}
+        </p>
+      )}
       <form onSubmit={submit}>
         <label>
           {kind} name
@@ -404,15 +441,57 @@ export function Edit({ kind, item, transfer }) {
             <input name="address" maxLength={250} defaultValue={item?.address} />
           </label>
         )}
-        <Submit label={item ? 'Save changes' : 'Add ' + kind.toLowerCase()} />
+        {deleting ? (
+          <div className="confirm">
+            <p>
+              Delete {kind.toLowerCase()} {item.name}? You can undo this from the notification or
+              version history.
+            </p>
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setDeleting(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn danger" disabled={busy} onClick={remove}>
+                Delete {kind.toLowerCase()}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <Submit label={item ? 'Save changes' : 'Add ' + kind.toLowerCase()}>
+            {item && (
+              <button
+                type="button"
+                className="icon red"
+                aria-label={'Delete ' + kind.toLowerCase()}
+                title={uses || last ? 'In use, cannot be deleted' : 'Delete'}
+                disabled={!!uses || last}
+                onClick={() => setDeleting(true)}
+              >
+                <Trash2 />
+              </button>
+            )}
+          </Submit>
+        )}
       </form>
     </Modal>
   )
 }
-export function Item({ item }) {
-  const { open, rows, catalog } = useApp()
-  const product = !item.role,
-    records = rows.filter((r) => item.id === (product ? r.product : r.contact))
+export function Item({ item: stale }) {
+  const { open, rows, catalog, stock, db } = useApp()
+  const product = !stale.role
+  // Re-resolve by id: the prop may be stale after a save, or a bare product without stock fields.
+  const item =
+    (product
+      ? stock.find((p) => p.id === stale.id)
+      : db.contacts.find((c) => c.id === stale.id)) || stale
+  const records = rows.filter((r) => item.id === (product ? r.product : r.contact))
+  const due = sum(records, (r) => r.due)
+  if (product && !item.batches)
+    return (
+      <Modal title={item.name}>
+        <Empty>This product was deleted.</Empty>
+      </Modal>
+    )
   return (
     <Modal title={item.name} wide>
       <p>
@@ -431,7 +510,23 @@ export function Item({ item }) {
             <NewTrade type="Sale" product={item.id} />
           </>
         ) : (
-          <NewTrade type={item.role === 'Buyer' ? 'Sale' : 'Purchase'} contact={item.id} />
+          <>
+            <NewTrade type={item.role === 'Buyer' ? 'Sale' : 'Purchase'} contact={item.id} />
+            {due > 0 && (
+              <button className="btn" onClick={() => open('contactPayment', { item })}>
+                <HandCoins />
+                {item.role === 'Buyer' ? 'Receive payment' : 'Record payment'}
+              </button>
+            )}
+            <button
+              className="btn"
+              disabled={!records.length}
+              onClick={() => open('statement', { item })}
+            >
+              <FileText />
+              Statement
+            </button>
+          </>
         )}
       </div>
       <Summary
@@ -444,12 +539,13 @@ export function Item({ item }) {
             : [
                 ['Quantity', weight(sum(records, (r) => r.qty))],
                 ['Total', money(sum(records, (r) => r.value))],
-                ['Outstanding', money(sum(records, (r) => r.due))],
+                ['Outstanding', money(due)],
               ]
         }
       />
       {product && (
         <>
+          <ProductPrices item={item} />
           <h3>Stock by batch</h3>
           {item.batches.length ? (
             item.batches.map((l, i) => (
@@ -474,11 +570,29 @@ export function Item({ item }) {
     </Modal>
   )
 }
+// Reporting periods as [from, to]; an empty start means since the first record.
+function period(name) {
+  const now = today(),
+    month = now.slice(0, 7) + '-01',
+    end = day(month, -1)
+  return {
+    'This month': [month, now],
+    'Last month': [end.slice(0, 7) + '-01', end],
+    'Last 90 days': [day(now, -89), now],
+    'This year': [now.slice(0, 4) + '-01-01', now],
+    'All time': ['', now],
+  }[name]
+}
 export function Reports() {
   const { db, rows } = useApp()
-  const [from, setFrom] = useState(today().slice(0, 7) + '-01'),
-    [to, setTo] = useState(today())
-  const list = rows.filter((r) => r.date >= from && r.date <= to)
+  const [[from, to], setRange] = useState(() => period('This month'))
+  const setFrom = (v) => setRange([v, to]),
+    setTo = (v) => setRange([from, v])
+  const preset = ['This month', 'Last month', 'Last 90 days', 'This year', 'All time'].find(
+    (k) => period(k).join() === [from, to].join(),
+  )
+  const invalid = from && to && from > to
+  const list = invalid ? [] : rows.filter((r) => r.date >= from && r.date <= to)
   function stats(records) {
     const amount = (type, k) => sum(records, (r) => (r.type === type ? r[k] : 0))
     return [
@@ -495,7 +609,12 @@ export function Reports() {
   return (
     <>
       <div className="toolbar">
-        <h1>Trading report</h1>
+        <div>
+          <h1>Trading report</h1>
+          <p>
+            {from ? displayDate(from) : 'First record'} – {displayDate(to)}
+          </p>
+        </div>
         <div className="actions">
           <Export rows={tradeExport(list)} name="report" />
           <button className="btn primary" onClick={() => window.print()}>
@@ -506,8 +625,23 @@ export function Reports() {
       </div>
       <div className="filters card">
         <label>
+          Period
+          <Select
+            aria-label="Period"
+            value={preset || ''}
+            placeholder="Custom dates"
+            options={['This month', 'Last month', 'Last 90 days', 'This year', 'All time']}
+            onChange={(e) => e.target.value && setRange(period(e.target.value))}
+          />
+        </label>
+        <label>
           From
-          <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+          <input
+            type="date"
+            value={from}
+            max={to || today()}
+            onChange={(e) => setFrom(e.target.value)}
+          />
         </label>
         <label>
           To
@@ -520,6 +654,11 @@ export function Reports() {
           />
         </label>
       </div>
+      {invalid && (
+        <div className="error" role="alert">
+          The start date is after the end date. Choose an earlier start date.
+        </div>
+      )}
       <Summary items={headings.slice(0, 3).map((k, i) => [k, money(totals[i])])} />
       <article className="card">
         <div className="cardHead">
@@ -562,12 +701,14 @@ export function Reports() {
           Balances reflect current payments against trades in this period.
         </p>
       </article>
+      <PriceTable from={from} to={to} />
       <article className="card">
         <div className="cardHead">
-          <h2>Outstanding balances</h2>
+          <h2>Outstanding balances from this period</h2>
         </div>
         <Transactions rows={list.filter((r) => r.due > 0)} />
       </article>
+      <Aging />
     </>
   )
 }
@@ -576,9 +717,12 @@ export function Settings() {
     [file, setFile] = useState(null)
   async function read(e) {
     setFile(null)
-    if (!e.target.files.length) return
+    const chosen = e.target.files[0]
+    // Clear the input so choosing the same file again after Cancel still triggers a change.
+    e.target.value = ''
+    if (!chosen) return
     try {
-      const data = JSON.parse(await e.target.files[0].text())
+      const data = JSON.parse(await chosen.text())
       validate(data)
       setFile(data)
       fail('')
@@ -592,9 +736,13 @@ export function Settings() {
       <article className="card padded">
         <h2>Business profile</h2>
         <form
+          key={JSON.stringify(db.profile)}
           onSubmit={(e) => {
             e.preventDefault()
-            save({ ...db, profile: Object.fromEntries(new FormData(e.target)) }, 'Profile updated')
+            const profile = Object.fromEntries(
+              [...new FormData(e.target)].map(([k, v]) => [k, v.trim()]),
+            )
+            save({ ...db, profile }, 'Profile updated')
           }}
         >
           <div className="fields">
@@ -649,7 +797,7 @@ export function Settings() {
           <div className="confirm">
             <p>
               Replace all records in this workspace with {file.profile.business} ({file.entries.length}{' '}
-              transactions)? This cannot be undone.
+              transactions)? The current records stay available under Version history.
             </p>
             <div className="actions">
               <button className="btn" onClick={() => setFile(null)}>
@@ -658,7 +806,7 @@ export function Settings() {
               <button
                 className="btn danger"
                 disabled={busy}
-                onClick={() => save(file, 'Backup restored', true)}
+                onClick={() => save(file, 'Backup restored', { reset: true })}
               >
                 Replace workspace
               </button>
@@ -666,14 +814,9 @@ export function Settings() {
           </div>
         )}
       </article>
+      <VersionHistory />
     </>
   )
 }
-// Placeholder dialogs registered in main.jsx (keys 'statement' and 'contactPayment').
-// Both receive { item } where item is a contact from db.contacts.
-export function Statement({ item }) {
-  return <Modal title={item.name + ' · Statement'} wide />
-}
-export function ContactPayment({ item }) {
-  return <Modal title={'Record payment · ' + item.name} />
-}
+// Dialogs registered in main.jsx (keys 'statement' and 'contactPayment'), implemented in Features.jsx.
+export { Statement, ContactPayment } from './Features'

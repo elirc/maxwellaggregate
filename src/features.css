@@ -1,0 +1,254 @@
+/* Statements, bulk payments, aging, price insights, version history and trade helpers (agent F). */
+.hint,
+.sub {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 450;
+}
+.sub {
+  display: block;
+  margin-top: 2px;
+  white-space: normal;
+}
+label .hint {
+  margin-top: -2px;
+}
+.note.warn {
+  background: #fff4de;
+  color: #8a5300;
+}
+.note .pair {
+  gap: 6px 14px;
+}
+.note .pair > span {
+  color: inherit;
+}
+.note .link {
+  font-size: 13px;
+}
+.preview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
+  padding: 11px 13px;
+  border: 1px dashed #cfe0d5;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #3f5047;
+}
+.preview b {
+  font-weight: 650;
+  color: #19281f;
+}
+.preview b.red {
+  color: #cc5741;
+}
+th.num,
+td.num {
+  text-align: right;
+}
+.totalRow td {
+  background: #f8faf8;
+  font-weight: 600;
+}
+.statement td {
+  vertical-align: top;
+}
+.statement .sub {
+  max-width: 260px;
+}
+.rowActions {
+  white-space: nowrap;
+}
+.rowActions .icon {
+  width: 30px;
+  height: 30px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.rowActions .icon svg {
+  width: 17px;
+  height: 17px;
+}
+.rowActions .icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.end .icon:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.allocation h3 {
+  margin: 4px 0 6px;
+}
+.allocation .line {
+  padding: 9px 0;
+  align-items: flex-start;
+}
+.allocation .line > span {
+  color: inherit;
+  font-weight: 550;
+}
+.aging > .toolbar {
+  margin-bottom: 12px;
+}
+.aging h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.agingGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  margin-bottom: var(--gap);
+}
+.agingGrid .card {
+  margin: 0;
+}
+.agingGrid .cardHead {
+  justify-content: space-between;
+}
+.buckets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--edge);
+}
+.buckets > div {
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.buckets > div + div {
+  border-left: 1px solid var(--edge);
+}
+.buckets span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.buckets strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.buckets .late strong {
+  color: #b84630;
+}
+.agingList {
+  padding: 0 16px 6px;
+  max-height: 340px;
+  overflow: auto;
+}
+.versions {
+  margin-top: 8px;
+}
+.version {
+  border-top: 1px solid var(--edge);
+  padding: 11px 0;
+}
+.version .pair {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+.version .pair > svg {
+  color: var(--muted);
+  flex: none;
+}
+.version .grow {
+  min-width: 0;
+  color: inherit;
+}
+.version b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.version .badge,
+.version .link {
+  flex: none;
+}
+.history > .pair h2 {
+  margin: 0;
+}
+.history > .link {
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .agingGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 560px) {
+  .buckets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .buckets > div:nth-child(3) {
+    border-left: 0;
+  }
+  .buckets > div:nth-child(n + 3) {
+    border-top: 1px solid var(--edge);
+  }
+  .statement .sub {
+    max-width: 170px;
+  }
+  .preview {
+    flex-direction: column;
+  }
+}
+/* Phones: the statement folds its trade and payment columns into the details cell. */
+.stmtAmt {
+  display: none;
+}
+@media screen and (max-width: 640px) {
+  .statement .scroll table :is(th, td):first-child {
+    position: static;
+    max-width: none;
+    white-space: nowrap;
+    box-shadow: none;
+    padding-left: 8px;
+  }
+  .statement :is(th, td) {
+    padding: 10px 6px;
+  }
+  .statement td:nth-child(2) {
+    white-space: normal;
+  }
+  .statement .mHideCol {
+    display: none;
+  }
+  .statement .sub {
+    max-width: none;
+  }
+  .stmtAmt {
+    display: block;
+    margin-top: 3px;
+    font-weight: 600;
+    color: #213027;
+  }
+}
+@media print {
+  /* Print a statement on its own: the dialog only, no actions; private details stay hidden. */
+  dialog:has(.statement) .actions,
+  .history,
+  .aging .agingList .result svg {
+    display: none !important;
+  }
+  .statement .scroll {
+    overflow: visible;
+  }
+  .statement table {
+    white-space: normal;
+  }
+  .statement tr {
+    break-inside: avoid;
+  }
+  .statement th,
+  .statement td {
+    font-size: 11px !important;
+    padding: 6px 8px !important;
+  }
+  .statement .summary {
+    gap: 24px;
+  }
+}
