@@ -190,7 +190,7 @@ export function Inventory() {
                     onClick={() => open('stock', { item: stock.find((a) => a.id === p.id) })}
                   >
                     <td>
-                      <button className="plain">
+                      <button className="plain" aria-label={'Open product ' + p.name}>
                         <strong>{p.name}</strong>
                       </button>
                     </td>
@@ -329,7 +329,7 @@ export function Directory({ page }) {
                     onClick={() => open('person', { item: db.contacts.find((a) => a.id === c.id) })}
                   >
                     <td>
-                      <button className="plain">
+                      <button className="plain" aria-label={'Open ' + role.toLowerCase() + ' ' + c.name}>
                         <strong>{c.name}</strong>
                       </button>
                       <small>{c.phone}</small>
@@ -790,7 +790,7 @@ export function Settings() {
           <label className="btn">
             <Upload />
             Choose backup
-            <input hidden type="file" accept=".json" onChange={read} />
+            <input className="fileInput" type="file" accept=".json" onChange={read} />
           </label>
         </div>
         {file && (
