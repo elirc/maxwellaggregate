@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useId } from 'react'
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useId,
+} from 'react'
 import {
   X,
   ArrowDownLeft,
@@ -115,31 +123,80 @@ const guarded = (el) =>
   el?.closest?.('form') && el.type !== 'search' && !el.closest('[data-noguard]')
 // Dialog shell. Edits to form fields inside it are tracked, and closing (X, Esc, backdrop, Cancel)
 // asks "Discard changes?" inline instead of silently dropping input. Children see a guarded close().
+// The app routes other ways of leaving (opening another dialog, Back, Undo) through the same prompt
+// via app.guard, and the browser warns before unloading the page while input is unsaved.
 // Initial focus: [data-autofocus], else the first form field (fine pointers only), else the dialog.
+const firstField =
+  'form :is(input:not([type=hidden]):not([hidden]):not([type=file]), select, textarea):not(:disabled)'
 export function Modal({ title, children, wide = false }) {
   const app = useApp()
   const { close, error, version, busy, reload } = app
   const ref = useRef(),
     section = useRef(),
     keep = useRef(),
+    toasts = useRef(),
     titleId = useId()
   // Forms with unsaved edits. A form that is removed (e.g. a cancelled payment form) or reset no
   // longer counts, so only input that would really be lost triggers the prompt.
   const edited = useRef(new Set()),
-    [asking, ask] = useState(false)
+    [asking, ask] = useState(false),
+    // What Discard does (default: close), and the control to refocus when the user keeps editing.
+    pending = useRef(null),
+    trigger = useRef(null),
+    wasAsking = useRef(false)
   const dirty = () => [...edited.current].some((f) => f.isConnected)
+  function prompt(action) {
+    const active = document.activeElement
+    if (ref.current?.contains(active) && !active.closest('.discard')) trigger.current = active
+    pending.current = action || null
+    ask(true)
+  }
+  function keepEditing() {
+    pending.current = null
+    ask(false)
+  }
+  function discard() {
+    const action = pending.current
+    pending.current = null
+    if (action) action()
+    else close()
+  }
   useEffect(() => {
     const dialog = ref.current
     dialog.showModal()
     const fine = !matchMedia('(pointer: coarse)').matches
-    const target =
-      dialog.querySelector('[data-autofocus]') ||
-      (fine &&
-        dialog.querySelector(
-          'form :is(input:not([type=hidden]):not([hidden]):not([type=file]), select, textarea):not(:disabled)',
-        ))
+    const target = dialog.querySelector('[data-autofocus]') || (fine && dialog.querySelector(firstField))
     ;(target || section.current).focus({ preventScroll: true })
     return () => dialog.close()
+  }, [])
+  // Layout effects so the guard and toast host are in place before any event can reach them.
+  useLayoutEffect(() => {
+    const host = toasts.current
+    const check = {
+      // Returns true when it asked "Discard changes?"; Discard then runs action.
+      ask: (action) => {
+        if (!dirty()) return false
+        prompt(action)
+        return true
+      },
+      // A successful save commits the input right away, before a follow-up open() is checked.
+      commit: () => edited.current.clear(),
+    }
+    app.setToastHost?.(host)
+    if (app.guard) app.guard.current = check
+    return () => {
+      if (app.guard?.current === check) app.guard.current = null
+      app.setToastHost?.((h) => (h === host ? null : h))
+    }
+  }, [])
+  useEffect(() => {
+    const warn = (e) => {
+      if (!dirty()) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    addEventListener('beforeunload', warn)
+    return () => removeEventListener('beforeunload', warn)
   }, [])
   useEffect(() => {
     if (error) ref.current?.querySelector('.error')?.scrollIntoView({ block: 'nearest' })
@@ -147,17 +204,28 @@ export function Modal({ title, children, wide = false }) {
   // A successful save (version changes) commits the edits, e.g. a payment saved with keepOpen.
   useEffect(() => {
     edited.current.clear()
+    pending.current = null
     ask(false)
   }, [version])
   useEffect(() => {
     if (asking) {
       keep.current?.focus()
       keep.current?.scrollIntoView({ block: 'nearest' })
+    } else if (wasAsking.current && ref.current?.open) {
+      // The prompt (and the focused button in it) is gone: go back to where the user was.
+      const back = trigger.current
+      const target =
+        (back?.isConnected && ref.current.contains(back) && back) ||
+        ref.current.querySelector(firstField) ||
+        section.current
+      target.focus({ preventScroll: true })
     }
+    if (!asking) trigger.current = null
+    wasAsking.current = asking
   }, [asking])
   function request() {
     if (busy) return
-    if (dirty()) ask(true)
+    if (dirty()) prompt()
     else close()
   }
   function track(e) {
@@ -173,7 +241,7 @@ export function Modal({ title, children, wide = false }) {
       onReset={(e) => edited.current.delete(e.target)}
       onCancel={(e) => {
         e.preventDefault()
-        if (asking) ask(false)
+        if (asking) keepEditing()
         else request()
       }}
       onClose={() => {
@@ -181,7 +249,9 @@ export function Modal({ title, children, wide = false }) {
         if (!ref.current?.isConnected) return
         if (dirty()) {
           ref.current.showModal()
-          ask(true)
+          // An Esc that force-closed the dialog while the prompt was up means "keep editing".
+          if (asking) keepEditing()
+          else prompt(pending.current)
         } else close()
       }}
       onClick={(e) => {
@@ -203,10 +273,10 @@ export function Modal({ title, children, wide = false }) {
               saved.
             </p>
             <div className="actions">
-              <button ref={keep} className="btn" onClick={() => ask(false)}>
+              <button ref={keep} className="btn" onClick={keepEditing}>
                 Keep editing
               </button>
-              <button className="btn danger" onClick={close}>
+              <button className="btn danger" onClick={discard}>
                 Discard
               </button>
             </div>
@@ -228,6 +298,8 @@ export function Modal({ title, children, wide = false }) {
           </div>
         )}
       </section>
+      {/* Toasts shown while this dialog is open render here: the page behind a modal is inert. */}
+      <div className="toasts" role="status" aria-live="polite" ref={toasts} />
     </dialog>
   )
 }
@@ -323,7 +395,10 @@ export function Transactions({ rows, short = false }) {
           </thead>
           <tbody>
             {(short ? rows.slice(0, 5) : rows.slice(page * 12, page * 12 + 12)).map((r) => {
-              const party = r.person?.name || r.destination?.name || r.location.name
+              // Transfers have no partner: show the route, from → to.
+              const party =
+                r.person?.name ||
+                (r.destination ? r.location.name + ' → ' + r.destination.name : r.location.name)
               const status = r.value ? r.status : 'Recorded'
               return (
                 <tr key={r.id} onClick={() => open('detail', { row: r })}>

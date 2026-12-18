@@ -49,19 +49,32 @@ function series(rows, period) {
     }
   })
 }
+// Monotone cubic through the points (Steffen's method, as in d3's curveMonotoneX). Each segment
+// stays between its two end values, so the line never dips below ₦0 or overshoots a peak.
+const round = (v) => Math.round(v * 100) / 100
 function path(points) {
+  const n = points.length
+  if (n < 3) return points.map(([x, y], i) => (i ? ' L' : 'M') + round(x) + ',' + round(y)).join('')
+  const width = (i) => points[i + 1][0] - points[i][0]
+  const secant = (i) => (points[i + 1][1] - points[i][1]) / (width(i) || 1)
+  const tangent = points.map((_, i) => {
+    if (!i || i === n - 1) return 0
+    const s0 = secant(i - 1),
+      s1 = secant(i),
+      p = (s0 * width(i) + s1 * width(i - 1)) / (width(i - 1) + width(i))
+    return (Math.sign(s0) + Math.sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), Math.abs(p) / 2)
+  })
+  tangent[0] = (3 * secant(0) - tangent[1]) / 2
+  tangent[n - 1] = (3 * secant(n - 2) - tangent[n - 2]) / 2
   return points
     .map(([x, y], i) => {
-      if (!i) return 'M' + x + ',' + y
+      if (!i) return 'M' + round(x) + ',' + round(y)
       const [a, b] = points[i - 1],
         dx = (x - a) / 3
-      const slope = (j) => {
-        const prev = points[j - 1]?.[1] ?? points[j][1],
-          next = points[j + 1]?.[1] ?? points[j][1],
-          mid = points[j][1]
-        return (mid - prev) * (next - mid) < 0 ? 0 : (next - prev) / 6
-      }
-      return ' C' + [a + dx, b + slope(i - 1), x - dx, y - slope(i), x, y].join(' ')
+      return (
+        ' C' +
+        [a + dx, b + tangent[i - 1] * dx, x - dx, y - tangent[i] * dx, x, y].map(round).join(' ')
+      )
     })
     .join('')
 }
@@ -492,7 +505,7 @@ function Outstanding() {
                 {side.contacts.length} {who + (side.contacts.length === 1 ? '' : 's')} · {trades} trade
                 {trades === 1 ? '' : 's'}
               </small>
-              {overdue > 0 && <small className="late">30+ days: {money(overdue)}</small>}
+              {overdue > 0 && <small className="late">Over 30 days: {money(overdue)}</small>}
             </button>
           )
         })}

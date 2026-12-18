@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { createPortal } from 'react-dom'
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -165,7 +166,7 @@ function Header({ page, on, toggle }) {
       </button>
       <button
         className="icon bell"
-        aria-label={count ? 'Notifications, ' + count + ' items' : 'Notifications'}
+        aria-label={count ? 'Notifications, ' + count + (count === 1 ? ' item' : ' items') : 'Notifications'}
         onClick={() => open('alerts')}
       >
         <Bell />
@@ -184,7 +185,7 @@ function Header({ page, on, toggle }) {
   )
 }
 function SearchBox() {
-  const { rows, db, stock, open } = useApp(),
+  const { rows, db, stock, open, close } = useApp(),
     [q, setQ] = useState(''),
     [active, setActive] = useState(0)
   const list = useRef()
@@ -218,6 +219,10 @@ function SearchBox() {
     } else if (e.key === 'Enter' && results[current]) {
       e.preventDefault()
       open(results[current][0], results[current][1])
+    } else if (e.key === 'Escape') {
+      // One Esc closes search, typed text or not (a search field would otherwise clear first).
+      e.preventDefault()
+      close()
     }
   }
   return (
@@ -238,7 +243,11 @@ function SearchBox() {
         onKeyDown={key}
         placeholder="Search products, people or transactions…"
       />
-      <h3>{q ? results.length + (results.length === 30 ? '+' : '') + ' results' : 'Recent transactions'}</h3>
+      <h3>
+        {q
+          ? results.length + (results.length === 30 ? '+' : '') + (results.length === 1 ? ' result' : ' results')
+          : 'Recent transactions'}
+      </h3>
       <div role="listbox" id="search-results" aria-label="Search results" ref={list}>
         {results.length ? (
           results.map(([k, args, name, desc], i) => (
@@ -489,44 +498,65 @@ function Boot({ error, retry }) {
     </div>
   )
 }
-function Toast({ toast, dismiss, undo, reload }) {
-  const [paused, pause] = useState(false)
+// One toast. Keyed by toast id, so hover/focus pause state never carries over to the next toast.
+function ToastItem({ toast, dismiss, undo, reload }) {
+  const [paused, pause] = useState(false),
+    box = useRef()
   useEffect(() => {
-    if (!toast || paused) return
+    if (paused) return
     const timer = setTimeout(dismiss, toast.undo ? 8000 : toast.kind === 'error' ? 7000 : 3500)
     return () => clearTimeout(timer)
   }, [toast, paused])
+  // The pressed button is about to be removed or disabled; keep focus in the dialog or the page
+  // instead of letting it fall back to <body>.
+  const then = (action) => () => {
+    if (box.current?.contains(document.activeElement)) {
+      const scope = box.current.closest('dialog')
+      ;(scope?.querySelector('section') || document.querySelector('main'))?.focus({ preventScroll: true })
+    }
+    action()
+  }
   return (
-    <div className="toasts" role="status" aria-live="polite">
-      {toast && (
-        <div
-          className={'toast ' + (toast.kind || '')}
-          key={toast.id}
-          onMouseEnter={() => pause(true)}
-          onMouseLeave={() => pause(false)}
-          onFocus={() => pause(true)}
-          onBlur={() => pause(false)}
-        >
-          {toast.kind === 'error' ? <CircleAlert /> : <CheckCircle2 />}
-          <span>{toast.message}</span>
-          {toast.undo && (
-            <button className="undo" disabled={toast.working} onClick={undo}>
-              <Undo2 size={16} />
-              {toast.working ? 'Undoing…' : 'Undo'}
-            </button>
-          )}
-          {toast.reload && (
-            <button className="undo" onClick={reload}>
-              <RefreshCw size={16} />
-              Reload
-            </button>
-          )}
-          <button className="icon" aria-label="Dismiss" onClick={dismiss}>
-            <X size={16} />
-          </button>
-        </div>
+    <div
+      ref={box}
+      className={'toast ' + (toast.kind || '')}
+      onMouseEnter={() => pause(true)}
+      onMouseLeave={() => pause(false)}
+      onFocus={() => pause(true)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && pause(false)}
+    >
+      {toast.kind === 'error' ? <CircleAlert /> : <CheckCircle2 />}
+      <span>{toast.message}</span>
+      {toast.undo && (
+        <button className="undo" disabled={toast.working} onClick={then(undo)}>
+          <Undo2 size={16} />
+          {toast.working ? 'Undoing…' : 'Undo'}
+        </button>
       )}
+      {toast.reload && (
+        <button className="undo" onClick={then(reload)}>
+          <RefreshCw size={16} />
+          Reload
+        </button>
+      )}
+      <button className="icon" aria-label="Dismiss" onClick={then(dismiss)}>
+        <X size={16} />
+      </button>
     </div>
+  )
+}
+// A modal dialog makes the rest of the page inert, so while one is open the toast is rendered in
+// that dialog's own live region (host); otherwise in the page-level region. Both regions stay
+// mounted, so screen readers announce new messages either way.
+function Toast({ toast, host, ...actions }) {
+  const item = toast && <ToastItem key={toast.id} toast={toast} {...actions} />
+  return (
+    <>
+      <div className="toasts" role="status" aria-live="polite">
+        {!host && item}
+      </div>
+      {host && createPortal(item, host)}
+    </>
   )
 }
 function App() {
@@ -544,7 +574,17 @@ function App() {
   // Refs give async handlers the latest values and stop double submits within one render.
   const latest = useRef(null),
     saving = useRef(false),
-    returnFocus = useRef(null)
+    returnFocus = useRef(null),
+    // The workspace the UI shows now; a reply for another workspace arrived too late and is ignored.
+    shown = useRef(workspace),
+    // Set by the open dialog: guard.current.ask(action) returns true when it asked "Discard
+    // changes?" and will run action itself if the user discards; commit() marks input as saved.
+    guard = useRef(null),
+    // The hash the page currently reflects, restored when Back is cancelled by the discard prompt.
+    hash = useRef(location.hash),
+    routing = useRef(false),
+    [toastHost, setToastHost] = useState(null)
+  const moved = (ws) => shown.current !== ws
   function update(next) {
     latest.current = next
     setData(next)
@@ -553,15 +593,18 @@ function App() {
     computed = useMemo(() => (db ? calculate(db) : null), [db])
   const url = '/api/' + workspace
   async function reload() {
+    const ws = workspace
     try {
       const value = await reply(await fetch(url, { cache: 'no-store' }))
+      if (moved(ws)) return false
       update(value)
       setLoadError('')
       // An Undo offer refers to the version that was just replaced, so drop it.
       setToast((t) => (t?.undo ? null : t))
       return true
     } catch {
-      setLoadError('Cannot load your ledger. Check that the CropLedger server window is still open.')
+      if (!moved(ws))
+        setLoadError('Cannot load your ledger. Check that the CropLedger server window is still open.')
       return false
     }
   }
@@ -591,11 +634,28 @@ function App() {
     if (target.isConnected && !document.querySelector('dialog')) target.focus({ preventScroll: true })
   }, [modal])
   useEffect(() => {
-    function route() {
+    const at = (h) => h || location.pathname + location.search
+    function apply() {
+      hash.current = location.hash
       setPage(currentPage())
       setModal(null)
       fail('')
       window.scrollTo(0, 0)
+    }
+    function route() {
+      if (routing.current) {
+        routing.current = false
+        return apply()
+      }
+      // Back/Forward or a typed hash while a dialog has unsaved input: re-push the current address
+      // and ask first. The requested page is then the previous history entry, so Discard steps
+      // back to it and Keep editing leaves the history as it was.
+      const asked = guard.current?.ask(() => {
+        routing.current = true
+        history.back()
+      })
+      if (asked) history.pushState(history.state, '', at(hash.current))
+      else apply()
     }
     function key(e) {
       const dialogOpen = document.querySelector('dialog')
@@ -619,6 +679,10 @@ function App() {
       window.removeEventListener('keydown', key)
     }
   }, [])
+  // Runs action now, or after "Discard changes?" when the open dialog has unsaved input.
+  function confirmed(action) {
+    if (!guard.current?.ask(action)) action()
+  }
   function close() {
     if (!saving.current) {
       setModal(null)
@@ -626,24 +690,35 @@ function App() {
     }
   }
   function open(key, props = {}) {
-    fail('')
-    if (!document.querySelector('dialog')) returnFocus.current = document.activeElement
-    setModal({ key, props, token: crypto.randomUUID() })
-    if (innerWidth <= 900) toggle(false)
+    confirmed(() => {
+      fail('')
+      if (!document.querySelector('dialog')) returnFocus.current = document.activeElement
+      setModal({ key, props, token: crypto.randomUUID() })
+      if (innerWidth <= 900) toggle(false)
+    })
   }
-  function go(next) {
-    close()
-    if (innerWidth <= 900) toggle(false)
-    location.hash = next
-    window.scrollTo(0, 0)
+  function go(next, force = false) {
+    const run = () => {
+      close()
+      if (innerWidth <= 900) toggle(false)
+      if (location.hash !== '#' + next) {
+        routing.current = true
+        location.hash = next
+      }
+      window.scrollTo(0, 0)
+    }
+    force ? run() : confirmed(run)
   }
   function switchTo(key) {
     if (key === workspace) return close()
-    update(null)
-    setToast(null)
-    localStorage.setItem('workspace', key)
-    setWorkspace(key)
-    go('Dashboard')
+    confirmed(() => {
+      shown.current = key
+      update(null)
+      setToast(null)
+      localStorage.setItem('workspace', key)
+      setWorkspace(key)
+      go('Dashboard', true)
+    })
   }
   function notify(message, extra = {}) {
     setToast({ message, id: crypto.randomUUID(), ...extra })
@@ -652,6 +727,7 @@ function App() {
   async function save(next, message, opts = {}) {
     const { reset = false, keepOpen = false } = typeof opts === 'boolean' ? { reset: opts } : opts || {}
     if (saving.current) return false
+    const ws = workspace
     saving.current = true
     fail('')
     setBusy(true)
@@ -669,12 +745,16 @@ function App() {
       if (res.status === 413)
         throw Error('The ledger exceeds the 20 MB storage limit. Download a backup.')
       const response = await reply(res)
+      // The user switched workspace meanwhile: this ledger is no longer on screen.
+      if (moved(ws)) return false
       update({ db: next, version: response.version })
+      guard.current?.commit()
       if (!keepOpen) setModal(null)
       notify(message || 'Saved', { undo: response.version })
-      if (reset) go('Dashboard')
+      if (reset) go('Dashboard', true)
       return true
     } catch (e) {
+      if (moved(ws)) return false
       fail(
         e.status === 409
           ? 'The ledger changed in another tab or window. Reload to get the latest records, then try again.'
@@ -688,11 +768,18 @@ function App() {
       setBusy(false)
     }
   }
-  async function undo() {
+  // Undo closes any open dialog, so unsaved input there is confirmed first.
+  function undo() {
     if (!toast?.undo || saving.current) return
-    const target = toast.undo - 1
+    const offer = toast
+    confirmed(() => restore(offer))
+  }
+  async function restore(offer) {
+    if (saving.current) return
+    const target = offer.undo - 1,
+      ws = workspace
     saving.current = true
-    setToast({ ...toast, working: true })
+    setToast({ ...offer, working: true })
     try {
       const body = await reply(
         await fetch(url + '/restore', {
@@ -701,12 +788,14 @@ function App() {
           body: JSON.stringify({ version: latest.current.version, target }),
         }),
       )
+      if (moved(ws)) return
       validate(body.db)
       update({ db: body.db, version: body.version })
       setModal(null)
       fail('')
       notify('Change undone. Restored version ' + target + '.')
     } catch (e) {
+      if (moved(ws)) return
       notify(
         e.status === 409
           ? 'Cannot undo: the ledger changed in another tab. Reload to see the latest records.'
@@ -763,6 +852,8 @@ function App() {
         alerts,
         reload,
         version: data.version,
+        guard,
+        setToastHost,
       }}
     >
       <button className="skip" onClick={() => document.querySelector('main')?.focus()}>
@@ -800,6 +891,7 @@ function App() {
       {Dialog && <Dialog key={modal.token} {...modal.props} alertsOnly={modal.key === 'alerts'} />}
       <Toast
         toast={toast}
+        host={toastHost}
         dismiss={() => setToast(null)}
         undo={undo}
         reload={() => reload().then((ok) => ok && setToast(null))}

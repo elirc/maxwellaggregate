@@ -49,6 +49,9 @@ for (const db of [demo(), blank()]) {
     render(<Detail row={ledger.rows.find((r) => r.type === 'Sale')} />, 'Record similar')
     render(<Trade type="Sale" copy={db.entries.find((e) => e.type === 'Sale')} />, 'Available at')
   }
+  // Agent FB: outstanding amounts table and transfer routes.
+  render(<Reports />, 'Outstanding balances from this period')
+  if (db.entries.length) render(<Inventory />, 'Kaduna Depot → Kano Central')
   render(<Reports />, 'Aging of balances')
   render(<Reports />, 'Prices per kg')
   render(<Settings />, 'Version history')
