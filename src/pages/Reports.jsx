@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import { Printer, BookOpen, CalendarClock, ChevronRight, ArrowRight } from 'lucide-react'
 import { today, displayDate, sum, money, day, num } from '../ledger'
 import { profitAndLoss, monthly, league, stockMovement, overdue, daybook } from '../insights'
-import { Aging, PriceTable, Outstanding, exportTrades, plural, Letterhead } from '../Features'
+import { Aging, PriceTable, Outstanding, exportTrades, plural, Letterhead, whole } from '../Features'
 import { Modal, Select, useApp, Empty, Kind, weight, quantity, Summary } from '../ui'
 import { Bars } from '../charts'
 import { periods, period, CsvButton } from './Expenses'
@@ -50,13 +50,17 @@ function ProfitAndLoss({ pl, from, to }) {
     ['Transport paid on sales', -pl.transportOut, 'plLess'],
     ['Gross profit', pl.gross, 'plSub'],
     ['Stock losses (at cost)', -pl.losses, 'plLess'],
+    ['Operating expenses', -pl.expenses, 'plLess'],
+    // Breakdown of the line above, indented; not added again.
     ...pl.byCategory.map((c) => [c.category, -c.amount, 'plLess plCat']),
-    ...(pl.byCategory.length ? [] : [['Operating expenses', 0, 'plLess']]),
     ['Net profit', pl.net, 'plTotal'],
   ]
   const net = pl.cashIn - pl.cashOut
   const csv = [
-    ...lines.map(([line, v]) => ({ Line: line, 'Amount (NGN)': naira(v) })),
+    ...lines.map(([line, v, kind]) => ({
+      Line: (kind.includes('plCat') ? '  of which ' : '') + line,
+      'Amount (NGN)': naira(v),
+    })),
     { Line: 'Stock bought (purchases)', 'Amount (NGN)': naira(pl.purchases) },
     { Line: 'Collected from buyers', 'Amount (NGN)': naira(pl.cashIn) },
     { Line: 'Paid out (suppliers, transport, expenses)', 'Amount (NGN)': naira(pl.cashOut) },
@@ -77,7 +81,7 @@ function ProfitAndLoss({ pl, from, to }) {
                 <th scope="row">
                   {line}
                   {kind === 'plSub' && pl.sales > 0 && (
-                    <small> · {pct(pl.gross, pl.sales)} of sales</small>
+                    <small>{pct(pl.gross, pl.sales)} of sales</small>
                   )}
                 </th>
                 <td className={'num' + (v < 0 && !kind.startsWith('plLess') ? ' red' : '')}>
@@ -118,6 +122,50 @@ function ProfitAndLoss({ pl, from, to }) {
   )
 }
 
+// Table cells. Zero amounts show a quiet dash; names wrap to two lines (full text in title).
+const nil = <span className="nil">—</span>
+const cash = (k) => (k ? money(k) : nil)
+const round = (k) => (k ? whole(k) : nil)
+const kgs = (g) => (g ? weight(g) : nil)
+function Name({ children }) {
+  return (
+    <strong className="clamp" title={typeof children === 'string' ? children : undefined}>
+      {children}
+    </strong>
+  )
+}
+// One row of a summary table. On phones (table.cards) each row becomes a small card: the title
+// on top, then label / value pairs.
+function Row({ title, cells, total, sub }) {
+  return (
+    <tr className={total ? 'totalRow' : undefined}>
+      <td className="cardTitle">
+        {total ? <strong>{title}</strong> : <Name>{title}</Name>}
+        {sub}
+      </td>
+      {cells.map(([label, value, strong], i) => (
+        <td key={i} className="num" data-label={label}>
+          {strong || total ? <strong>{value}</strong> : value}
+        </td>
+      ))}
+    </tr>
+  )
+}
+function Head({ first, names }) {
+  return (
+    <thead>
+      <tr>
+        <th scope="col">{first}</th>
+        {names.map((n) => (
+          <th scope="col" key={n} className="num">
+            {n}
+          </th>
+        ))}
+      </tr>
+    </thead>
+  )
+}
+
 function Trend({ rows, expenses, to }) {
   const end = to || today()
   const start = new Date(end.slice(0, 7) + '-01T00:00Z')
@@ -135,6 +183,15 @@ function Trend({ rows, expenses, to }) {
     'Cash in (NGN)': naira(m.cashIn),
     'Cash out (NGN)': naira(m.cashOut),
   }))
+  const keys = ['sales', 'gross', 'losses', 'expenses', 'net', 'cashIn', 'cashOut']
+  const names = ['Sales', 'Gross profit', 'Losses', 'Expenses', 'Net profit', 'Cash in', 'Cash out']
+  const cells = (m) =>
+    keys.map((k, i) => [
+      names[i],
+      k === 'net' && m[k] < 0 ? <span className="red">{whole(m[k])}</span> : round(m[k]),
+      k === 'net',
+    ])
+  const totals = Object.fromEntries(keys.map((k) => [k, sum(data, (m) => m[k])]))
   return (
     <article className="card">
       <div className="cardHead">
@@ -152,43 +209,14 @@ function Trend({ rows, expenses, to }) {
         label="Gross and net profit by month"
       />
       <div className="scroll">
-        <table>
+        <table className="cards">
           <caption className="sr">Month by month</caption>
-          <thead>
-            <tr>
-              <th scope="col">Month</th>
-              <th scope="col" className="num">Sales</th>
-              <th scope="col" className="num">Gross profit</th>
-              <th scope="col" className="num">Losses</th>
-              <th scope="col" className="num">Expenses</th>
-              <th scope="col" className="num">Net profit</th>
-              <th scope="col" className="num">Cash in</th>
-              <th scope="col" className="num">Cash out</th>
-            </tr>
-          </thead>
+          <Head first="Month" names={names} />
           <tbody>
             {data.map((m) => (
-              <tr key={m.month}>
-                <th scope="row">{m.label}</th>
-                <td className="num">{money(m.sales)}</td>
-                <td className="num">{money(m.gross)}</td>
-                <td className="num">{money(m.losses)}</td>
-                <td className="num">{money(m.expenses)}</td>
-                <td className={'num' + (m.net < 0 ? ' red' : '')}>
-                  <strong>{money(m.net)}</strong>
-                </td>
-                <td className="num">{money(m.cashIn)}</td>
-                <td className="num">{money(m.cashOut)}</td>
-              </tr>
+              <Row key={m.month} title={m.label} cells={cells(m)} />
             ))}
-            <tr className="totalRow">
-              <th scope="row">Total</th>
-              {['sales', 'gross', 'losses', 'expenses', 'net', 'cashIn', 'cashOut'].map((k) => (
-                <td key={k} className="num">
-                  <strong>{money(sum(data, (m) => m[k]))}</strong>
-                </td>
-              ))}
-            </tr>
+            <Row total title="Total" cells={cells(totals)} />
           </tbody>
         </table>
       </div>
@@ -216,6 +244,7 @@ function ByProduct({ list, products }) {
   const csv = rows.map(({ p, v }) =>
     Object.fromEntries([['Product', p.name], ...headings.map((h, i) => [h + ' (NGN)', naira(v[i])])]),
   )
+  const cells = (v) => v.map((x, i) => [headings[i], cash(x)])
   return (
     <article className="card">
       <div className="cardHead">
@@ -223,36 +252,13 @@ function ByProduct({ list, products }) {
         <CsvButton name="by-product" rows={csv} label="Export summary" describe="performance by product" />
       </div>
       <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Product</th>
-              {headings.map((h) => (
-                <th scope="col" key={h} className="num">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
+        <table className="cards">
+          <Head first="Product" names={headings} />
           <tbody>
             {rows.map(({ p, v }) => (
-              <tr key={p.id}>
-                <th scope="row">{p.name}</th>
-                {v.map((x, i) => (
-                  <td key={i} className="num">
-                    {money(x)}
-                  </td>
-                ))}
-              </tr>
+              <Row key={p.id} title={p.name} cells={cells(v)} />
             ))}
-            <tr className="totalRow">
-              <th scope="row">Total</th>
-              {totals.map((v, i) => (
-                <td key={i} className="num">
-                  <strong>{money(v)}</strong>
-                </td>
-              ))}
-            </tr>
+            <Row total title="Total" cells={cells(totals)} />
           </tbody>
         </table>
       </div>
@@ -275,6 +281,8 @@ function Movement({ rows, products, from, to }) {
   const csv = list.map((m) =>
     Object.fromEntries([['Product', m.product.name], ...keys.map((k, i) => [names[i] + ' (kg)', kg(m[k])])]),
   )
+  const cells = (m) => keys.map((k, i) => [names[i], kgs(m[k]), k === 'closing'])
+  const totals = Object.fromEntries(keys.map((k) => [k, sum(list, (m) => m[k])]))
   return (
     <article className="card">
       <div className="cardHead">
@@ -285,36 +293,13 @@ function Movement({ rows, products, from, to }) {
         <CsvButton name="stock-movement" rows={csv} label="Export summary" describe="stock movement" />
       </div>
       <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Product</th>
-              {names.map((n) => (
-                <th scope="col" key={n} className="num">
-                  {n}
-                </th>
-              ))}
-            </tr>
-          </thead>
+        <table className="cards">
+          <Head first="Product" names={names} />
           <tbody>
             {list.map((m) => (
-              <tr key={m.product.id}>
-                <th scope="row">{m.product.name}</th>
-                {keys.map((k) => (
-                  <td key={k} className="num">
-                    {k === 'closing' ? <strong>{weight(m[k])}</strong> : weight(m[k])}
-                  </td>
-                ))}
-              </tr>
+              <Row key={m.product.id} title={m.product.name} cells={cells(m)} />
             ))}
-            <tr className="totalRow">
-              <th scope="row">Total</th>
-              {keys.map((k) => (
-                <td key={k} className="num">
-                  <strong>{weight(sum(list, (m) => m[k]))}</strong>
-                </td>
-              ))}
-            </tr>
+            <Row total title="Total" cells={cells(totals)} />
           </tbody>
         </table>
       </div>
@@ -339,6 +324,15 @@ function League({ role, rows, from, to }) {
     'Still owed (NGN)': naira(c.due),
     'Last trade': c.lastDate,
   }))
+  const names = [
+    'Trades',
+    'Quantity',
+    buyer ? 'Sales' : 'Purchases',
+    buyer ? 'Gross profit' : 'Avg price/kg',
+    'Share',
+    ...(buyer ? ['Days to pay'] : []),
+    'Still owed',
+  ]
   return (
     <article className="card">
       <div className="cardHead">
@@ -351,56 +345,44 @@ function League({ role, rows, from, to }) {
         />
       </div>
       <div className="scroll">
-        <table className="league">
-          <thead>
-            <tr>
-              <th scope="col">{role}</th>
-              <th scope="col" className="num">
-                Trades
-              </th>
-              <th scope="col" className="num">
-                Quantity
-              </th>
-              <th scope="col" className="num">
-                {buyer ? 'Sales' : 'Purchases'}
-              </th>
-              <th scope="col" className="num">
-                {buyer ? 'Gross profit' : 'Avg price/kg'}
-              </th>
-              <th scope="col" className="num">
-                Share
-              </th>
-              {buyer && (
-                <th scope="col" className="num">
-                  Avg days to pay
-                </th>
-              )}
-              <th scope="col" className="num">
-                Still owed
-              </th>
-            </tr>
-          </thead>
+        <table className="league cards">
+          <Head first={role} names={names} />
           <tbody>
             {shown.map((c) => (
               <tr key={c.contact.id}>
-                <th scope="row">
+                <td className="cardTitle">
                   <button
                     className="plain"
+                    title={c.contact.name}
                     onClick={() => c.contact.role && open('person', { item: c.contact })}
                   >
                     <strong>{c.contact.name}</strong>
                   </button>
-                  <small className="sub">Last trade {displayDate(c.lastDate)}</small>
-                </th>
-                <td className="num">{c.trades}</td>
-                <td className="num">{weight(c.qty)}</td>
-                <td className="num">
+                  <small className="sub nowrap">Last trade {displayDate(c.lastDate)}</small>
+                </td>
+                <td className="num" data-label="Trades">
+                  {c.trades}
+                </td>
+                <td className="num" data-label="Quantity">
+                  {kgs(c.qty)}
+                </td>
+                <td className="num" data-label={names[2]}>
                   <strong>{money(c.value)}</strong>
                 </td>
-                <td className="num">{buyer ? money(c.profit) : money(c.avgPrice)}</td>
-                <td className="num">{pct(c.share, 1)}</td>
-                {buyer && <td className="num">{c.daysToPay == null ? '—' : num(c.daysToPay)}</td>}
-                <td className="num">{c.due ? money(c.due) : '—'}</td>
+                <td className="num" data-label={names[3]}>
+                  {cash(buyer ? c.profit : c.avgPrice)}
+                </td>
+                <td className="num" data-label="Share">
+                  {pct(c.share, 1)}
+                </td>
+                {buyer && (
+                  <td className="num" data-label="Days to pay">
+                    {c.daysToPay == null ? nil : num(c.daysToPay)}
+                  </td>
+                )}
+                <td className="num" data-label="Still owed">
+                  {cash(c.due)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -409,7 +391,7 @@ function League({ role, rows, from, to }) {
       {toggle}
       {buyer && (
         <p className="padded hint">
-          Avg days to pay counts fully paid sales only: the days from the sale to its last payment.
+          Days to pay is the average for fully paid sales: the days from the sale to its last payment.
         </p>
       )}
     </article>
@@ -444,7 +426,9 @@ function Overdue({ rows }) {
               <thead>
                 <tr>
                   <th scope="col">Trade</th>
-                  <th scope="col">Supplier / Buyer</th>
+                  <th scope="col" className="mHideCol">
+                    Supplier / Buyer
+                  </th>
                   <th scope="col" className="mHideCol">
                     Due date
                   </th>
@@ -473,12 +457,16 @@ function Overdue({ rows }) {
                         {r.type === 'Sale' ? 'To collect' : 'To pay'} · {r.item.name}
                         <span className="mOnlyInline">
                           {' '}
-                          · {plural(r.daysOverdue, 'day')} late
+                          · {r.person?.name} · {plural(r.daysOverdue, 'day')} late
                         </span>
                       </small>
                     </td>
-                    <td>{r.person?.name}</td>
-                    <td className="mHideCol">{displayDate(r.dueDate)}</td>
+                    <td className="mHideCol">
+                      <span className="clamp" title={r.person?.name}>
+                        {r.person?.name}
+                      </span>
+                    </td>
+                    <td className="mHideCol nowrap">{displayDate(r.dueDate)}</td>
                     <td className="num mHideCol">{r.daysOverdue}</td>
                     <td className="num">
                       <strong>{money(r.due)}</strong>
@@ -577,26 +565,26 @@ export function Reports() {
             <div className="tiles">
               <div className="tile">
                 <span>Sales</span>
-                <strong>{money(pl.sales)}</strong>
+                <strong>{whole(pl.sales)}</strong>
                 <small>{weight(pl.soldQty)} sold</small>
               </div>
               <div className="tile">
                 <span>Gross profit</span>
-                <strong className={pl.gross < 0 ? 'red' : ''}>{money(pl.gross)}</strong>
+                <strong className={pl.gross < 0 ? 'red' : ''}>{whole(pl.gross)}</strong>
                 <small>{pl.sales ? pct(pl.gross, pl.sales) + ' of sales' : 'No sales'}</small>
               </div>
               <div className="tile">
                 <span>Net profit</span>
-                <strong className={pl.net < 0 ? 'red' : ''}>{money(pl.net)}</strong>
-                <small>After losses {money(pl.losses)} and expenses {money(pl.expenses)}</small>
+                <strong className={pl.net < 0 ? 'red' : ''}>{whole(pl.net)}</strong>
+                <small>After losses {whole(pl.losses)} and expenses {whole(pl.expenses)}</small>
               </div>
               <div className="tile">
                 <span>Net cash</span>
                 <strong className={pl.cashIn - pl.cashOut < 0 ? 'red' : ''}>
-                  {money(pl.cashIn - pl.cashOut)}
+                  {whole(pl.cashIn - pl.cashOut)}
                 </strong>
                 <small>
-                  In {money(pl.cashIn)} · out {money(pl.cashOut)}
+                  In {whole(pl.cashIn)} · out {whole(pl.cashOut)}
                 </small>
               </div>
             </div>
@@ -637,8 +625,13 @@ export function Reports() {
           )}
         </>
       )}
-      <Overdue rows={rows} />
-      <Aging />
+      {/* Debts as of today: only once there are trades to owe on. */}
+      {rows.some((r) => r.value) && (
+        <>
+          <Overdue rows={rows} />
+          <Aging />
+        </>
+      )}
     </>
   )
 }
@@ -679,7 +672,12 @@ export function Daybook() {
           </div>
           <label>
             Date
-            <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+            <input
+              type="date"
+              value={date}
+              max={today()}
+              onChange={(e) => e.target.value && setDate(e.target.value)}
+            />
           </label>
           <button className="btn" onClick={() => setDate(today())}>
             Today

@@ -187,3 +187,63 @@
     font-size: 10px;
   }
 }
+
+/* Ageing cards sit inside the "Ageing of debts" section (h2), so their titles are h3 styled like
+   the h2 card titles elsewhere (.cardHead h2 in style.css, including its phone sizes). */
+.cardHead h3 {
+  margin: 0;
+  font-size: var(--t-lg);
+  font-weight: 650;
+  letter-spacing: -0.42px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+@media (max-width: 540px) {
+  .cardHead h3 {
+    font-size: 16px;
+  }
+}
+/* Directory cards on phones: the statement icon and arrow sit together at the top right. */
+@media screen and (max-width: 640px) {
+  table.dirTable.cards td.cardChevron {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s2);
+    top: 8px;
+  }
+  table.dirTable.cards td.cardTitle {
+    padding-right: 72px !important;
+  }
+}
+/* The item or contact name under a dialog title: looks like the old h1, but is not a heading,
+   so the dialog's h2 title is followed directly by its h3 sections. */
+p.itemTitle {
+  font-size: var(--t-xl);
+  font-weight: 700;
+  letter-spacing: -1px;
+  line-height: 1.2;
+  color: var(--text);
+  margin: 13px 0;
+  overflow-wrap: anywhere;
+}
+/* Ageing of debts is one Reports card like the others; its two halves are inner panels. */
+article.card.aging > .agingGrid {
+  padding: 0 var(--s5) var(--s5);
+  margin: 0;
+}
+article.card.aging .agingGrid > .card {
+  background: var(--surface-2);
+  border-color: transparent;
+  box-shadow: none;
+}
+@media (max-width: 540px) {
+  article.card.aging > .agingGrid {
+    padding: 0 var(--s3) var(--s3);
+  }
+}
+article.card.aging .buckets {
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+}

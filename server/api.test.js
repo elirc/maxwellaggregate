@@ -79,7 +79,7 @@ describe('API', { concurrency: true }, () => {
         db.entries.at(-1).units = 900000000
         const overdraft = await server.save('business', db, version + 1)
         assert.equal(overdraft.status, 400)
-        assert.match(overdraft.json.error, /Insufficient/)
+        assert.match(overdraft.json.error, /^Not enough .* in stock\.$/)
         await server.stop()
         server = await start(dir)
         const saved = await server.read('business')

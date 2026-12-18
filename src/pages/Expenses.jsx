@@ -175,8 +175,10 @@ export function Expenses() {
                 <caption className="sr">Expenses, newest first</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Date</th>
                     <th scope="col">Category</th>
+                    <th scope="col" className="mHideCol">
+                      Date
+                    </th>
                     <th scope="col" className="mHideCol">
                       Notes
                     </th>
@@ -191,7 +193,6 @@ export function Expenses() {
                 <tbody>
                   {shown.map((x) => (
                     <tr key={x.id} onClick={() => open('expense', { item: x })}>
-                      <td>{displayDate(x.date)}</td>
                       <td>
                         <button
                           className="plain"
@@ -208,9 +209,20 @@ export function Expenses() {
                         >
                           <strong>{x.category}</strong>
                         </button>
-                        {x.note && <small className="sub mOnlyBlock">{x.note}</small>}
+                        <small className="sub mOnlyBlock">
+                          {[displayDate(x.date), x.note].filter(Boolean).join(' · ')}
+                        </small>
                       </td>
-                      <td className="mHideCol">{x.note || '—'}</td>
+                      <td className="nowrap mHideCol">{displayDate(x.date)}</td>
+                      <td className="mHideCol">
+                        {x.note ? (
+                          <span className="clamp" title={x.note}>
+                            {x.note}
+                          </span>
+                        ) : (
+                          <span className="nil">—</span>
+                        )}
+                      </td>
                       <td className="num">
                         <strong>{money(x.amount)}</strong>
                       </td>
@@ -220,7 +232,8 @@ export function Expenses() {
                     </tr>
                   ))}
                   <tr className="totalRow">
-                    <td colSpan={2}>Total · {plural(list.length, 'expense')}</td>
+                    <td>Total · {plural(list.length, 'expense')}</td>
+                    <td className="mHideCol" />
                     <td className="mHideCol" />
                     <td className="num">
                       <strong>{money(total)}</strong>

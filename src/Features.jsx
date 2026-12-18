@@ -27,6 +27,11 @@ export const byName = (list) =>
   [...list].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
 // Per-kg prices (kobo per kg) as text; a dash when there is no data.
 export const perKgText = (k) => (k ? money(k) + '/kg' : '—')
+// Whole naira for lists and tables; statements, receipts and detail views keep kobo.
+export const whole = (k) => money(Math.round(k / 100) * 100)
+// A muted dash for empty or zero table cells.
+export const Nil = () => <span className="nil">—</span>
+const kgCell = (k) => (k ? money(k) + '/kg' : <Nil />)
 const contactOf = (db, item) => db.contacts.find((c) => c.id === item?.id) || item
 // Where a trade happened; transfers read "From → To".
 export const route = (r) => r.location.name + (r.destination ? ' → ' + r.destination.name : '')
@@ -97,7 +102,7 @@ export function Outstanding({ rows }) {
   return (
     <>
       <div className="scroll">
-        <table className="dueTable">
+        <table className="dueTable cards">
           <thead>
             <tr>
               <th>Transaction</th>
@@ -114,7 +119,7 @@ export function Outstanding({ rows }) {
           <tbody>
             {shown.map((r) => (
               <tr key={r.id} onClick={() => open('detail', { row: r })}>
-                <td>
+                <td className="cardTitle">
                   <button
                     className="plain"
                     aria-label={`Open ${r.type.toLowerCase()} ${r.ref}, ${money(r.due)} owed${r.overdue ? ', overdue' : ''}`}
@@ -127,27 +132,29 @@ export function Outstanding({ rows }) {
                     <span className="mOnlyInline"> · {displayDate(r.date)}</span>
                   </small>
                 </td>
-                <td>{r.person?.name}</td>
-                <td className="mHideCol">{displayDate(r.date)}</td>
+                <td data-label="Supplier / Buyer">{r.person?.name}</td>
+                <td className="mHideCol nowrap">{displayDate(r.date)}</td>
                 <td className="num mHideCol">{money(r.value)}</td>
                 <td className="num mHideCol">{money(r.paid)}</td>
-                <td className="num">
+                <td className="num" data-label="Owed">
                   <strong>{money(r.due)}</strong>
                 </td>
-                <td>
+                <td className="cardChevron">
                   <ChevronRight size={16} />
                 </td>
               </tr>
             ))}
             <tr className="totalRow">
-              <td colSpan={2}>Total · {plural(rows.length, 'trade')}</td>
+              <td colSpan={2} className="cardTitle">
+                Total · {plural(rows.length, 'trade')}
+              </td>
               <td className="mHideCol" />
               <td className="num mHideCol">{money(sum(rows, (r) => r.value))}</td>
               <td className="num mHideCol">{money(sum(rows, (r) => r.paid))}</td>
-              <td className="num">
+              <td className="num" data-label="Owed">
                 <strong>{money(sum(rows, (r) => r.due))}</strong>
               </td>
-              <td />
+              <td className="mHideCol" />
             </tr>
           </tbody>
         </table>
@@ -165,13 +172,13 @@ export function Movements({ rows }) {
   return (
     <>
       <div className="scroll">
-        <table>
+        <table className="cards">
           <thead>
             <tr>
               <th>Type</th>
               <th>Product</th>
               <th>Warehouse</th>
-              <th>Quantity</th>
+              <th className="num">Quantity</th>
               <th>Date</th>
               <th>
                 <span className="sr">Open</span>
@@ -181,7 +188,7 @@ export function Movements({ rows }) {
           <tbody>
             {shown.map((r) => (
               <tr key={r.id} onClick={() => open('detail', { row: r })}>
-                <td>
+                <td className="cardTitle">
                   <button
                     className="plain"
                     aria-label={`Open ${r.type.toLowerCase()} ${r.ref}, ${r.item.name}, ${route(r)}`}
@@ -189,13 +196,17 @@ export function Movements({ rows }) {
                     <Kind type={r.type} />
                   </button>
                 </td>
-                <td>
+                <td data-label="Product">
                   <strong>{r.item.name}</strong>
                 </td>
-                <td>{route(r)}</td>
-                <td>{quantity(r)}</td>
-                <td>{displayDate(r.date)}</td>
-                <td>
+                <td data-label={r.destination ? 'From → To' : 'Warehouse'}>{route(r)}</td>
+                <td className="num" data-label="Quantity">
+                  {quantity(r)}
+                </td>
+                <td className="nowrap" data-label="Date">
+                  {displayDate(r.date)}
+                </td>
+                <td className="cardChevron">
                   <ChevronRight size={16} />
                 </td>
               </tr>
@@ -297,7 +308,7 @@ export function Statement({ item }) {
           <span>{[contact.role, contact.phone, contact.address].filter(Boolean).join(' · ')}</span>
           <span>As of {displayDate(today())}</span>
         </div>
-        <h1>{contact.name}</h1>
+        <p className="itemTitle">{contact.name}</p>
         <div className="filters noPrint">
           <label>
             Period
@@ -323,7 +334,7 @@ export function Statement({ item }) {
             <table>
               <thead>
                 <tr>
-                  <th>Date</th>
+                  <th className="nowrap">Date</th>
                   <th>Details</th>
                   <th className="num mHideCol">{buyer ? 'Sale' : 'Purchase'}</th>
                   <th className="num mHideCol">Payment</th>
@@ -333,7 +344,7 @@ export function Statement({ item }) {
               <tbody>
                 {from && (
                   <tr>
-                    <td>{displayDate(from)}</td>
+                    <td className="nowrap">{displayDate(from)}</td>
                     <td>
                       <strong>Opening balance</strong>
                     </td>
@@ -348,7 +359,7 @@ export function Statement({ item }) {
                   const row = l.kind === 'Payment' ? null : byRef.get(l.ref)
                   return (
                     <tr key={i}>
-                      <td>{displayDate(l.date)}</td>
+                      <td className="nowrap">{displayDate(l.date)}</td>
                       <td>
                         <strong>{l.kind === 'Payment' ? 'Payment · ' + l.ref : l.ref}</strong>{' '}
                         <Overdue row={row} />
@@ -362,8 +373,8 @@ export function Statement({ item }) {
                           {l.debit ? '+ ' + money(l.debit) : '− ' + money(l.credit)}
                         </span>
                       </td>
-                      <td className="num mHideCol">{l.debit ? money(l.debit) : ''}</td>
-                      <td className="num mHideCol">{l.credit ? money(l.credit) : ''}</td>
+                      <td className="num mHideCol">{l.debit ? money(l.debit) : <Nil />}</td>
+                      <td className="num mHideCol">{l.credit ? money(l.credit) : <Nil />}</td>
                       <td className="num">
                         <strong>{money(l.balance)}</strong>
                       </td>
@@ -557,7 +568,7 @@ function AgingCard({ title, data, empty }) {
   return (
     <article className="card">
       <div className="cardHead">
-        <h2>{title}</h2>
+        <h3>{title}</h3>
         <strong>{money(data.total)}</strong>
       </div>
       <div className="buckets">
@@ -599,18 +610,18 @@ export function Aging() {
   const { rows } = useApp()
   const a = aging(rows, today())
   return (
-    <section className="aging">
-      <div className="toolbar">
+    <article className="card aging">
+      <div className="cardHead">
         <div>
           <h2>Ageing of debts</h2>
-          <p>Amounts still owed, by days since the trade date, as of today</p>
+          <p className="hint">Amounts still owed, by days since the trade date, as of today</p>
         </div>
       </div>
       <div className="agingGrid">
         <AgingCard title="Buyers owe you" data={a.receivable} empty="No buyer owes you" />
         <AgingCard title="You owe suppliers" data={a.payable} empty="You owe no supplier" />
       </div>
-    </section>
+    </article>
   )
 }
 
@@ -626,7 +637,7 @@ export function PriceTable({ from, to }) {
       </div>
       {list.length ? (
         <div className="scroll">
-          <table>
+          <table className="cards">
             <thead>
               <tr>
                 <th>Product</th>
@@ -642,18 +653,30 @@ export function PriceTable({ from, to }) {
             <tbody>
               {list.map(({ p, s }) => (
                 <tr key={p.id}>
-                  <td>
+                  <td className="cardTitle">
                     <strong>{p.name}</strong>
                   </td>
-                  <td className="num">{s.boughtQty ? weight(s.boughtQty) : '—'}</td>
-                  <td className="num">{perKgText(s.avgBuy)}</td>
-                  <td className="num">{s.soldQty ? weight(s.soldQty) : '—'}</td>
-                  <td className="num">{perKgText(s.avgSell)}</td>
-                  <td className={'num' + (s.margin < 0 ? ' red' : '')}>
+                  <td className="num" data-label="Bought">
+                    {s.boughtQty ? weight(s.boughtQty) : <Nil />}
+                  </td>
+                  <td className="num" data-label="Avg buy">
+                    {kgCell(s.avgBuy)}
+                  </td>
+                  <td className="num" data-label="Sold">
+                    {s.soldQty ? weight(s.soldQty) : <Nil />}
+                  </td>
+                  <td className="num" data-label="Avg sell">
+                    {kgCell(s.avgSell)}
+                  </td>
+                  <td className={'num' + (s.margin < 0 ? ' red' : '')} data-label="Margin">
                     <Margin s={s} />
                   </td>
-                  <td className="num">{perKgText(s.lastBuy)}</td>
-                  <td className="num">{perKgText(s.lastSell)}</td>
+                  <td className="num" data-label="Last buy">
+                    {kgCell(s.lastBuy)}
+                  </td>
+                  <td className="num" data-label="Last sell">
+                    {kgCell(s.lastSell)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -671,7 +694,7 @@ export function PriceTable({ from, to }) {
 }
 // Margin per kg when both averages exist; a zero margin is shown as ₦0/kg, not as missing data.
 function Margin({ s }) {
-  if (!s.avgBuy || !s.avgSell) return '—'
+  if (!s.avgBuy || !s.avgSell) return <Nil />
   return <strong>{money(s.margin)}/kg</strong>
 }
 

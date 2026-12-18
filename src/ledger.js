@@ -19,7 +19,10 @@ export function displayDate(d, options = DATE) {
   let format = dateFormats.get(key)
   if (!format)
     dateFormats.set(key, (format = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' })))
-  return format.format(new Date(d + 'T12:00Z'))
+  // Intl throws on an invalid date (toLocaleDateString said "Invalid Date"): show nothing instead,
+  // so a cleared date field can never crash a view.
+  const at = new Date(d + 'T12:00Z')
+  return Number.isNaN(at.getTime()) ? '' : format.format(at)
 }
 export const unitTypes = ['kg', 't', 'bags']
 // Operating costs outside trades. Transport on a trade stays on the trade (`fee`).
@@ -391,7 +394,7 @@ export function calculate(db) {
       if (left)
         throw Object.assign(
           new Error(
-            `Insufficient ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref}. Available: ${num((qty - left) / 1000)} kg.`,
+            `Not enough ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref} — only ${num((qty - left) / 1000)} kg in stock.`,
           ),
           {
             entry: t.id,

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { blank, validate, calculate, id, today, day, sum, grams, total } from '../src/ledger.js'
-import { money, maxWithdrawal, allUnits } from '../src/ledger.js'
+import { money, maxWithdrawal, allUnits, displayDate } from '../src/ledger.js'
 import { demo } from './demo.js'
 function setup() {
   const db = blank()
@@ -62,14 +62,14 @@ test('backdated or wrong-location sales cannot overdraw stock', () => {
   const { db, record } = setup()
   record('Purchase', 10)
   const sale = record('Sale', 10, { warehouse: 'b' })
-  assert.throws(() => validate(db), /Insufficient/)
+  assert.throws(() => validate(db), /Not enough /)
   sale.warehouse = 'a'
   sale.date = day(today(), -1)
-  assert.throws(() => validate(db), /Insufficient/)
+  assert.throws(() => validate(db), /Not enough /)
   sale.date = today()
   assert.equal(validate(db).stock[0].qty, 0)
   db.entries.shift()
-  assert.throws(() => validate(db), /Insufficient/)
+  assert.throws(() => validate(db), /Not enough /)
 })
 test('kobo rounding preserves total batch cost', () => {
   const { db, record } = setup()
@@ -136,7 +136,7 @@ test('insufficient stock names the product, place and available quantity', () =>
   const { db, record } = setup()
   record('Purchase', 2.5)
   record('Loss', 3)
-  assert.throws(() => validate(db), /Insufficient Yam at a on .* Available: 2\.5 kg\./)
+  assert.throws(() => validate(db), /Error: Not enough Yam at a on \d+ \w+ \d{4} for TX-\w+ — only 2\.5 kg in stock\.$/)
 })
 
 // The pre-optimisation algorithm (filter + sort all lots per withdrawal), kept as the reference.
@@ -287,6 +287,10 @@ test('money shows whole naira without decimals and other amounts with exactly tw
   assert.equal(money(0), '₦0')
   assert.equal(money(-250140), '−₦2,501.40')
   assert.equal(money(2485000000), '₦24,850,000')
+  // Dates: one cached formatter per option set; an invalid or empty date shows nothing, never throws.
+  assert.equal(displayDate('2026-12-18'), '18 Dec 2026')
+  assert.equal(displayDate('2026-12-18', { month: 'short', year: 'numeric' }), 'Dec 2026')
+  for (const bad of ['', '2026-13-45', undefined]) assert.equal(displayDate(bad), '')
 })
 // The draft as the trade form builds it: same id when editing, so it keeps its place.
 const kg = (t, n) => ({ ...t, unit: 'kg', units: n })
@@ -313,7 +317,7 @@ test('maxWithdrawal: a backdated sale only gets what later entries leave', () =>
   db.entries.push(kg(draft, 9000))
   validate(db)
   db.entries.at(-1).units = 9001
-  assert.throws(() => validate(db), /Insufficient/)
+  assert.throws(() => validate(db), /Not enough /)
   db.entries.pop()
   // Before the first purchase nothing is available; on the same day as a new purchase, entry order
   // puts the new draft last, so it can use that day's purchase.

@@ -151,7 +151,7 @@ function Sidebar({ on, page, toggle }) {
           <span>
             <span className="sr">Switch workspace. Current: </span>
             {db.profile.business}
-            <small>{workspace === 'demo' ? 'Demo workspace' : 'My business'}</small>
+            <small>{workspace === 'demo' ? 'Demo workspace' : 'Your ledger'}</small>
           </span>
           <ChevronsUpDown size={16} aria-hidden="true" />
         </button>
@@ -433,21 +433,22 @@ function Alerts() {
   const low = stock.filter((p) => p.qty <= p.threshold)
   const { receivable, payable } = aging(rows)
   const late = overdueOf(rows)
-  const lateRows = [...late.receivable.rows, ...late.payable.rows].sort((a, b) =>
-    a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0,
-  )
   const groups = [
-    {
-      title: 'Overdue',
+    // Overdue money owed to you and money you owe are separate totals, never added together.
+    ...[
+      ['Overdue: to collect', late.receivable],
+      ['Overdue: to pay', late.payable],
+    ].map(([title, side]) => ({
+      title,
       Icon: CalendarClock,
       noun: 'trade',
-      count: lateRows.length,
-      total: late.receivable.total + late.payable.total,
-      items: lateRows.map((r) => ({
+      late: true,
+      count: side.rows.length,
+      total: side.total,
+      items: side.rows.map((r) => ({
         key: r.id,
         name: (r.person?.name || r.item.name) + ' · ' + r.ref,
         desc:
-          (r.type === 'Sale' ? 'To collect · ' : 'To pay · ') +
           money(r.due) +
           ' · was due ' +
           displayDate(r.dueDate) +
@@ -456,7 +457,7 @@ function Alerts() {
           (r.daysOverdue === 1 ? ' day late' : ' days late'),
         action: () => open('detail', { row: r }),
       })),
-    },
+    })),
     {
       title: 'Low stock',
       Icon: PackageX,
@@ -499,7 +500,7 @@ function Alerts() {
     <Modal title="Notifications">
       {groups.length ? (
         groups.map((g) => (
-          <div className={'group' + (g.title === 'Overdue' ? ' late' : '')} key={g.title}>
+          <div className={'group' + (g.late ? ' late' : '')} key={g.title}>
             <GroupHeading {...g} />
             {g.items.map((x) => (
               <button className="result" key={x.key} onClick={x.action}>

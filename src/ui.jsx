@@ -362,7 +362,8 @@ function SortHeader({ k, label, sort, setSort, className }) {
     </th>
   )
 }
-export function Transactions({ rows, short = false }) {
+// party={false} hides the Supplier / Buyer column (e.g. inside a contact's own dialog).
+export function Transactions({ rows, short = false, party: showParty = true }) {
   const { open } = useApp()
   const [p, set] = useState(0),
     [sort, setSort] = useState(null),
@@ -398,7 +399,7 @@ export function Transactions({ rows, short = false }) {
             <tr>
               <th>Type</th>
               <th>Product</th>
-              <th>Supplier / Buyer</th>
+              {showParty && <th>Supplier / Buyer</th>}
               <th className="num">Quantity</th>
               {short ? (
                 <th className="num">Amount</th>
@@ -462,11 +463,13 @@ export function Transactions({ rows, short = false }) {
                       {quantity(r)} · {displayDate(r.date)}
                     </small>
                   </td>
-                  <td className="mHide">
-                    <span className="clamp" title={party}>
-                      {party}
-                    </span>
-                  </td>
+                  {showParty && (
+                    <td className="mHide">
+                      <span className="clamp" title={party}>
+                        {party}
+                      </span>
+                    </td>
+                  )}
                   <td className="mHide num">{quantity(r)}</td>
                   <td className="tAmount num">
                     <strong>{r.value ? money(r.value) : <span className="nil">—</span>}</strong>

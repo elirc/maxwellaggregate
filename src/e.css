@@ -79,8 +79,6 @@ header .pageTitle {
   vertical-align: top;
 }
 .expenseTable td:nth-child(3) {
-  max-width: 360px;
-  white-space: normal;
   color: var(--text-2);
 }
 @media screen and (max-width: 640px) {
@@ -102,13 +100,17 @@ header .pageTitle {
 }
 .shares li {
   display: grid;
-  grid-template-columns: minmax(120px, 220px) 1fr auto 52px;
+  grid-template-columns: minmax(10rem, 14rem) 1fr 11ch 6ch;
   align-items: center;
   gap: var(--s3);
   font-size: var(--t-md);
 }
 .shares .meter {
   margin: 0;
+}
+.shares strong {
+  text-align: right;
+  white-space: nowrap;
 }
 .shares small {
   text-align: right;
@@ -540,5 +542,74 @@ tbody .totalRow td {
   }
   .dbLine > .dir {
     margin-right: 0;
+  }
+}
+/* Report summary tables: tighter columns on desktop so every amount stays in view. */
+@media screen and (min-width: 641px) {
+  table.cards th,
+  table.cards td {
+    padding-inline: 12px;
+  }
+  table.cards :is(th, td):first-child {
+    padding-left: 22px;
+  }
+  table.cards :is(th, td):last-child {
+    padding-right: 22px;
+  }
+}
+/* Profit and loss: statement lines stay light; only subtotals and the result are bold. */
+table.pl tbody th[scope='row'] {
+  font-weight: 450;
+  padding: 9px 4px;
+  background: none;
+}
+table.pl tbody tr.plSub th[scope='row'] {
+  font-weight: 650;
+}
+table.pl tbody tr.plTotal th[scope='row'] {
+  font-weight: 700;
+}
+table.pl tbody tr.plCat th[scope='row'] {
+  padding-left: var(--s5);
+}
+table.pl th small {
+  display: block;
+}
+@media (max-width: 640px) {
+  .dbControls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: end;
+  }
+  .dbControls .segmented,
+  .dbControls label {
+    grid-column: 1 / -1;
+  }
+  .dbControls .segmented button {
+    flex: 1;
+  }
+  .dbControls .btn {
+    width: auto;
+    justify-content: center;
+  }
+}
+
+/* The page's own h1 names the page; the header label only fits on wide screens. */
+@media (max-width: 1280px) {
+  header .pageTitle {
+    display: none;
+  }
+}
+/* Category lines are a breakdown of Operating expenses, not extra deductions. */
+table.pl tr.plCat th[scope='row'],
+table.pl tr.plCat td {
+  color: var(--text-muted);
+  font-size: var(--t-sm);
+}
+@media print {
+  /* The letterhead already names the report, its period and the business. */
+  main .reportHead ~ .toolbar > div:first-child,
+  .daybook .dbTitle {
+    display: none !important;
   }
 }

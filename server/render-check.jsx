@@ -10,7 +10,8 @@ import { Context } from '../src/ui.jsx'
 import Dashboard from '../src/Dashboard.jsx'
 import { Trade, Detail } from '../src/Trade.jsx'
 import { History, Inventory, Directory, Item, Edit, Reports, Settings } from '../src/Pages.jsx'
-import { Statement, ContactPayment } from '../src/Pages.jsx'
+import { Statement, ContactPayment, Expenses, Expense, Daybook } from '../src/Pages.jsx'
+import Help from '../src/Help.jsx'
 
 const fixture = normalize(JSON.parse(readFileSync('server/fixtures/v1-backup.json', 'utf8')))
 let count = 0
@@ -60,9 +61,15 @@ for (const [name, db] of [
   render(<Directory page="Suppliers" />, 'Suppliers')
   render(<Directory page="Buyers" />, 'Buyers owe you')
   render(<Reports />, traded ? ['Performance by product', 'Prices per kg'] : 'No trades or expenses')
-  render(<Reports />, 'Ageing of debts')
+  render(<Reports />, db.entries.length ? 'Ageing of debts' : 'No trades or expenses')
   render(<Settings />, 'Business profile')
-  render(<Settings />, 'Version history')
+  render(<Settings />, ['Version history', 'Automatic backups'])
+  render(<Expenses />, 'is entered on that trade, not here')
+  render(<Expense />, 'Category')
+  if (ledger.expenses.length) render(<Expense item={ledger.expenses[0]} />, ledger.expenses[0].category)
+  render(<Daybook />, 'New debts')
+  render(<Help />, '₦202,650')
+  if (traded) render(<Dashboard />, 'Net profit this month')
   render(<Edit kind="Buyer" />, ['Buyer name', 'Credit limit'])
   render(<Edit kind="Product" />, 'Usual unit')
   if (traded) {
@@ -77,6 +84,8 @@ for (const [name, db] of [
     render(<Edit kind="Product" item={db.products[0]} />, 'Delete product')
     render(<Trade type="Sale" copy={db.entries.find((e) => e.type === 'Sale')} />, 'Available at')
     render(<Trade type="Sale" product={stocked.id} />, 'Use all available')
+    render(<Trade type="Sale" copy={{ ...db.entries.find((e) => e.type === 'Sale'), unit: 'kg', units: 2e12 }} />, 'The quantity can be at most')
+    render(<Reports />, ['Profit and loss', 'Paid out (suppliers, transport, expenses)'])
   }
   if (traded) render(<Inventory />, 'Kaduna Depot → Kano Central')
 }

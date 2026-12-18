@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Plus, Pencil, ChevronRight, ArrowRight, FileText, HandCoins, Trash2 } from 'lucide-react'
 import { id, displayDate, sum, money, num, unitTypes } from '../ledger'
 import { references, league, balanceOf, stockHealth, priceTrend } from '../insights'
-import { ProductPrices, plural, nameTaken, takenMessage, byName, toKobo, stopWheel } from '../Features'
+import { Nil, whole, ProductPrices, plural, nameTaken, takenMessage, byName, toKobo, stopWheel } from '../Features'
 import { Lines } from '../charts'
 import {
   Modal,
@@ -98,14 +98,14 @@ export function Directory({ page }) {
         </div>
         <div className="tile">
           <span>{buyer ? 'Buyers owe you' : 'You owe suppliers'}</span>
-          <strong>{money(owed)}</strong>
+          <strong>{whole(owed)}</strong>
           <small className="hint">
             {plural(everyone.filter((c) => stats.get(c.id)?.due).length, role.toLowerCase())}
           </small>
         </div>
         <div className={'tile' + (overdue ? ' bad' : '')}>
           <span>Overdue</span>
-          <strong>{money(overdue)}</strong>
+          <strong>{whole(overdue)}</strong>
           <small className="hint">
             {overdue ? plural(lateCount, role.toLowerCase()) + ' past the due date' : 'Nothing past its due date'}
           </small>
@@ -117,7 +117,7 @@ export function Directory({ page }) {
         </div>
         {list.length ? (
           <div className="scroll">
-            <table className="dirTable">
+            <table className="dirTable cards">
               <thead>
                 <tr>
                   <th>{role}</th>
@@ -126,8 +126,8 @@ export function Directory({ page }) {
                   <th className="num">Total value</th>
                   {buyer && <th className="num bHide">Gross profit</th>}
                   <th className="num bHide">Trades</th>
-                  <th className="num bHide">Weight</th>
-                  <th className="bHide">Last trade</th>
+                  <th className="num bHide xl">Weight</th>
+                  <th className="nowrap">Last trade</th>
                   <th className="num bHide">Avg days to pay</th>
                   <th>
                     <span className="sr">Actions</span>
@@ -140,25 +140,39 @@ export function Directory({ page }) {
                     key={c.id}
                     onClick={() => open('person', { item: db.contacts.find((a) => a.id === c.id) })}
                   >
-                    <td>
+                    <td className="cardTitle">
                       <button className="plain" aria-label={'Open ' + role.toLowerCase() + ' ' + c.name}>
                         <strong>{c.name}</strong>
                       </button>
                       <small>{[c.phone, c.address].filter(Boolean).join(' · ')}</small>
                     </td>
-                    <td className="num">{c.due ? money(c.due) : <span className="nil">—</span>}</td>
-                    <td className={'num' + (c.overdue ? ' late' : '')}>
-                      {c.overdue ? money(c.overdue) : <span className="nil">—</span>}
+                    <td className="num" data-label={owedLabel(role)}>
+                      {c.due ? whole(c.due) : <Nil />}
                     </td>
-                    <td className="num">{money(c.value)}</td>
+                    <td className={'num' + (c.overdue ? ' late' : '')} data-label="Overdue">
+                      {c.overdue ? whole(c.overdue) : <Nil />}
+                    </td>
+                    <td className="num" data-label="Total value">
+                      {whole(c.value)}
+                    </td>
                     {buyer && (
-                      <td className={'num bHide' + (c.profit < 0 ? ' red' : '')}>{money(c.profit)}</td>
+                      <td className={'num bHide' + (c.profit < 0 ? ' red' : '')} data-label="Gross profit">
+                        {whole(c.profit)}
+                      </td>
                     )}
-                    <td className="num bHide">{c.trades}</td>
-                    <td className="num bHide">{c.qty ? weight(c.qty) : '—'}</td>
-                    <td className="bHide">{c.lastDate ? displayDate(c.lastDate) : '—'}</td>
-                    <td className="num bHide">{payDays(c.daysToPay)}</td>
-                    <td className="rowActions">
+                    <td className="num bHide" data-label="Trades">
+                      {c.trades}
+                    </td>
+                    <td className="num bHide xl" data-label="Weight">
+                      {c.qty ? weight(c.qty) : <Nil />}
+                    </td>
+                    <td className="nowrap" data-label="Last trade">
+                      {c.lastDate ? displayDate(c.lastDate) : <Nil />}
+                    </td>
+                    <td className="num bHide" data-label="Avg days to pay">
+                      {c.daysToPay == null ? <Nil /> : payDays(c.daysToPay)}
+                    </td>
+                    <td className="rowActions cardChevron">
                       <button
                         className="icon"
                         aria-label={'Statement for ' + c.name}
@@ -431,7 +445,7 @@ export function Item({ item: stale }) {
         </>
       )}
       <h3>Transaction history</h3>
-      <Transactions rows={records} />
+      <Transactions rows={records} party={false} />
     </Modal>
   )
 }

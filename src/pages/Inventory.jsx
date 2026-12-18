@@ -152,7 +152,7 @@ export function Inventory() {
                   <th className="num">Value at cost</th>
                   <th className="num">At last selling price</th>
                   {!where && <th className="num">Days of cover</th>}
-                  <th className="num">Oldest batch</th>
+                  <th className="num xl">Oldest batch</th>
                   <th>{where ? 'Location status' : 'Status'}</th>
                   <th>
                     <span className="sr">Open</span>
@@ -189,7 +189,7 @@ export function Inventory() {
                         )}
                       </td>
                     )}
-                    <td className="num" data-label="Oldest batch">
+                    <td className="num xl" data-label="Oldest batch">
                       {h.qty && h.oldestDate ? (
                         <span className={h.oldestAge > 90 ? 'aged' : ''}>{plural(h.oldestAge, 'day')} old</span>
                       ) : (

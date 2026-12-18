@@ -826,9 +826,9 @@ export function Detail({ row }) {
           </span>
         )}
       </div>
-      <h1>
+      <p className="itemTitle">
         {r.item.name} · {quantity(r)}
-      </h1>
+      </p>
       <dl>
         {r.person && (
           <>

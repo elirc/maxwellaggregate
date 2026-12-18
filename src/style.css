@@ -2989,7 +2989,7 @@ strong.in {
 kbd {
   white-space: nowrap;
 }
-@media (max-width: 1260px) and (min-width: 741px) {
+@media (max-width: 1440px) and (min-width: 741px) {
   h2.metricTitle {
     min-height: 2.7em;
   }
@@ -3113,6 +3113,160 @@ label.pageSize select {
 }
 @media (max-width: 540px) {
   .hero .heroHint {
+    display: none;
+  }
+}
+/* ---- Final consistency pass (agent C) ---- */
+/* Card titles look the same whether they are h2 or h3 (B's ageing cards use h3). */
+.cardHead h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  font-size: var(--t-lg);
+  font-weight: 650;
+  letter-spacing: -0.42px;
+  line-height: 1.35;
+}
+.cardHead h3 > svg {
+  color: var(--brand);
+}
+@media (max-width: 740px) {
+  .cardHead h3 {
+    font-size: var(--t-md);
+  }
+}
+/* Summary strips keep one row down to tablet width (5 figures fit at 1024). */
+.summary {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+@media (max-width: 740px) {
+  .summary {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+/* Short screens (laptops at 768 px tall): tighter sidebar so Settings and Help stay in view. */
+@media (max-height: 820px) and (min-width: 901px) {
+  .navInner > button {
+    min-height: 38px;
+  }
+  .navTitle {
+    padding-top: 16px;
+    padding-bottom: 6px;
+  }
+  .brand {
+    height: 64px;
+  }
+  .business {
+    padding-block: 12px;
+  }
+}
+/* Row headers (th in tbody) read left-aligned like other cells. */
+tbody th {
+  text-align: left;
+}
+tbody th.num {
+  text-align: right;
+}
+/* Phones: wide report tables keep a sticky first column, wide enough for a name (rows that are
+   one big tap target keep the static layout, see the full-row rule above). */
+@media screen and (max-width: 640px) {
+  .scroll table:not(.txTable):not(.cards) tr:not(:has(> td:first-child > button.plain)) > :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    box-shadow: 1px 0 var(--border);
+    min-width: 30vw;
+    max-width: 42vw;
+    white-space: normal;
+  }
+  .scroll table:not(.txTable):not(.cards) thead tr > th:first-child {
+    background: var(--surface-2);
+  }
+}
+/* Filter rows inside dialogs line up with the dialog content (no card padding). */
+dialog .filters {
+  padding-inline: 0;
+}
+/* Summary strips wrap cleanly: spacing instead of dividers, so a wrapped row never starts with a
+   stray divider (day book, statement, product and contact dialogs). */
+.summary {
+  column-gap: 28px;
+  row-gap: 16px;
+}
+.summary > div + div {
+  border-left: 0;
+  padding-left: 0;
+}
+/* Prose definitions (glossary) read left-aligned; detail dialogs keep right-aligned values. */
+.glossary dd {
+  text-align: left;
+  font-weight: 400;
+}
+/* Row buttons in table cells follow the cell's alignment (buttons centre text by default). */
+td button.plain {
+  text-align: inherit;
+}
+@media screen and (max-width: 640px) {
+  .scroll table:not(.txTable):not(.cards) :is(th, td):first-child {
+    min-width: 32vw;
+  }
+}
+@media print {
+  /* Long cards may break across pages (avoiding it left whole pages blank); rows and headings
+     stay together instead. */
+  .card {
+    break-inside: auto;
+  }
+  tr,
+  .tile,
+  .whCard,
+  .summary,
+  .cardHead {
+    break-inside: avoid;
+  }
+  .cardHead,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  /* The day book prints its own letterhead and title. */
+  dialog:has(.daybook) .modalHead {
+    display: none;
+  }
+  /* Summary figures keep their labels whole. */
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+    column-gap: 18px;
+  }
+  .summary span {
+    overflow-wrap: normal;
+  }
+  /* Colour that carries meaning (legend dots, status badges, meters) prints. */
+  .legend b,
+  .stockList b,
+  .badge,
+  .meter,
+  .meter b,
+  .kind i,
+  .chartFrame svg,
+  .plot svg {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+/* Row buttons fill their cell, so names line up with the other cells of the row. */
+td > button.plain {
+  display: block;
+  width: 100%;
+}
+/* Optional wide-screen columns (class "xl"): hidden on laptop and tablet widths, shown again in
+   the phone card layout and in print. */
+@media screen and (min-width: 641px) and (max-width: 1200px) {
+  th.xl,
+  td.xl {
     display: none;
   }
 }

@@ -59,7 +59,7 @@ export function History({ page }) {
         <div className="actions">
           <Export name={page} rows={exportTrades(list)} />
           {type ? (
-            <NewTrade type={type} />
+            <NewTrade type={type} primary />
           ) : (
             <>
               <NewTrade type="Purchase" />
