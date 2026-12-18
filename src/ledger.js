@@ -31,12 +31,13 @@ function amount(v, min = 0, max = 1e14) {
     'Check quantities and prices. Use positive values within the supported range.',
   )
 }
-function date(v) {
+function date(v, max = today()) {
   check(
     typeof v === 'string' &&
       /^\d{4}-\d\d-\d\d$/.test(v) &&
       v >= '1900-01-01' &&
-      v <= today() &&
+      v <= max &&
+      !Number.isNaN(Date.parse(v)) &&
       day(v, 0) === v,
     'Enter a valid date up to today.',
   )
@@ -48,8 +49,17 @@ export function total(t) {
 export function grams(t) {
   return t.units * (t.unit === 'bags' ? t.bag : t.unit === 't' ? 1000 : 1)
 }
+const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 export function validate(db) {
+  // Shape checks first, so malformed input (e.g. a foreign JSON backup) fails with a clear message
+  // rather than a TypeError deep inside the loops below.
+  check(object(db) && object(db.profile), 'Invalid ledger format.')
+  const now = today()
   const { profile, warehouses, products, contacts, entries } = db
+  for (const list of [warehouses, products, contacts, entries])
+    check(Array.isArray(list) && list.every(object), 'Invalid ledger format.')
+  for (const t of entries)
+    check(Array.isArray(t.payments) && t.payments.every(object), 'Invalid ledger format.')
   str(profile.business, 80, true)
   str(profile.name, 80, true)
   str(profile.phone, 40)
@@ -63,7 +73,6 @@ export function validate(db) {
     ids.add(e.id)
   }
   for (const list of [warehouses, products, contacts, entries]) {
-    check(Array.isArray(list))
     for (const e of list) {
       unique(e)
       if (list === entries) continue
@@ -84,7 +93,7 @@ export function validate(db) {
   }
   for (const t of entries) {
     check(types.includes(t.type))
-    date(t.date)
+    date(t.date, now)
     str(t.note, 500)
     check(
       products.some((x) => x.id === t.product),
@@ -116,11 +125,10 @@ export function validate(db) {
       amount(t.rate, 1)
       amount(total(t), 1)
       amount(t.fee)
-      check(Array.isArray(t.payments))
       for (const p of t.payments) {
         unique(p)
         amount(p.amount, 1)
-        date(p.date)
+        date(p.date, now)
         check(p.date >= t.date, 'Payment cannot precede the transaction.')
       }
       amount(
@@ -134,13 +142,41 @@ export function validate(db) {
 }
 // Amounts use kobo, stock uses grams. Consume the oldest available lot at the source.
 // Last withdrawal takes all residual kobo, avoiding cumulative rounding drift.
+// Each warehouse+product pair keeps its own queue of open lots, ordered by purchase date then entry
+// order (a transferred lot keeps its purchase's place). Exhausted lots are dropped from the front,
+// so a withdrawal only walks the lots it consumes. Dates are compared as plain strings: ISO dates
+// sort correctly and localeCompare (ICU collation) is far slower.
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+const before = (a, b) =>
+  a.source.date < b.source.date ||
+  (a.source.date === b.source.date && a.source.sequence < b.source.sequence)
 export function calculate(db) {
   const lots = [],
     rows = [],
+    queues = new Map(),
     catalog = new Map([...db.products, ...db.contacts, ...db.warehouses].map((e) => [e.id, e]))
+  function queue(warehouse, product) {
+    const key = warehouse + ' ' + product
+    let q = queues.get(key)
+    if (!q) queues.set(key, (q = []))
+    return q
+  }
+  function open(lot) {
+    lots.push(lot)
+    const q = queue(lot.warehouse, lot.source.product)
+    // Insert after every lot that does not sort after it, matching a stable sort of creation order.
+    let lo = 0,
+      hi = q.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (before(lot, q[mid])) hi = mid
+      else lo = mid + 1
+    }
+    q.splice(lo, 0, lot)
+  }
   const entries = db.entries
     .map((t, i) => ({ ...t, sequence: i, ref: 'TX-' + t.id.slice(0, 8).toUpperCase() }))
-    .sort((a, b) => a.date.localeCompare(b.date))
+    .sort((a, b) => compare(a.date, b.date))
   for (const t of entries) {
     const qty = grams(t),
       value = total(t),
@@ -161,14 +197,11 @@ export function calculate(db) {
       destination: catalog.get(t.to),
     }
     if (t.type === 'Purchase') {
-      lots.push({ source: row, warehouse: t.warehouse, qty, cost: value + t.fee })
+      open({ source: row, warehouse: t.warehouse, qty, cost: value + t.fee })
     } else {
-      let left = qty
-      const available = lots
-        .filter((l) => l.qty && l.warehouse === t.warehouse && l.source.product === t.product)
-        .sort(
-          (a, b) => a.source.date.localeCompare(b.source.date) || a.source.sequence - b.source.sequence,
-        )
+      let left = qty,
+        spent = 0
+      const available = queue(t.warehouse, t.product)
       for (const l of available) {
         const used = Math.min(left, l.qty)
         const cost = Number(
@@ -177,22 +210,30 @@ export function calculate(db) {
         l.qty -= used
         l.cost -= cost
         left -= used
+        if (!l.qty) spent++
         row.sources.push({ source: l.source, qty: used, cost })
         row.cost += cost
-        if (t.type === 'Transfer') lots.push({ source: l.source, warehouse: t.to, qty: used, cost })
         if (!left) break
       }
-      check(
-        !left,
-        `Insufficient ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref}. Available: ${num((qty - left) / 1000)} kg.`,
-      )
+      available.splice(0, spent)
+      if (t.type === 'Transfer')
+        for (const { source, qty, cost } of row.sources)
+          open({ source, warehouse: t.to, qty, cost })
+      // Build the message only on failure: Intl date/number formatting dominated calculate() time.
+      if (left)
+        throw new Error(
+          `Insufficient ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref}. Available: ${num((qty - left) / 1000)} kg.`,
+        )
       if (t.type === 'Sale') row.profit = value - row.cost - t.fee
     }
     rows.push(row)
   }
+  const remaining = lots.filter((l) => l.qty),
+    byProduct = new Map(db.products.map((p) => [p.id, []]))
+  for (const l of remaining) byProduct.get(l.source.product)?.push(l)
   const stock = db.products.map((p) => {
-    const batches = lots.filter((l) => l.qty && l.source.product === p.id)
+    const batches = byProduct.get(p.id)
     return { ...p, batches, qty: sum(batches, (l) => l.qty), cost: sum(batches, (l) => l.cost) }
   })
-  return { rows: rows.reverse(), stock, lots: lots.filter((l) => l.qty), catalog }
+  return { rows: rows.reverse(), stock, lots: remaining, catalog }
 }
