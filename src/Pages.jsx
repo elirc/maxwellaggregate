@@ -669,3 +669,11 @@ export function Settings() {
     </>
   )
 }
+// Placeholder dialogs registered in main.jsx (keys 'statement' and 'contactPayment').
+// Both receive { item } where item is a contact from db.contacts.
+export function Statement({ item }) {
+  return <Modal title={item.name + ' · Statement'} wide />
+}
+export function ContactPayment({ item }) {
+  return <Modal title={'Record payment · ' + item.name} />
+}

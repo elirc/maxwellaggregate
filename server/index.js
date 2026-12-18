@@ -57,7 +57,7 @@ app.put('/api/:key', express.json({ limit: '20mb' }), (req, res) => {
   res.json({ version: version + 1 })
 })
 const port = Number(process.env.PORT || 5397)
-app.use(express.static('dist'))
+app.use(express.static(process.env.STATIC_DIR || 'dist'))
 app.listen(port, '127.0.0.1', (error) => {
   if (error) throw error
   console.log('CropLedger at http://127.0.0.1:' + port)

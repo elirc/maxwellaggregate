@@ -1,4 +1,6 @@
 import { build, context } from 'esbuild'
+// OUT_DIR lets parallel workers build to their own folder; release is only written for the default dist.
+const out = process.env.OUT_DIR || 'dist'
 import { cpSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 const watch = process.argv.includes('--watch')
 const options = {
@@ -7,7 +9,7 @@ const options = {
   minify: true,
   loader: { '.woff2': 'file', '.woff': 'file' },
   external: ['/farm.png'],
-  outfile: 'dist/app.js',
+  outfile: out + '/app.js',
 }
 if (process.argv.includes('--check')) {
   mkdirSync('.build-tools', { recursive: true })
@@ -17,13 +19,14 @@ if (process.argv.includes('--check')) {
     packages: 'external',
     platform: 'node',
     format: 'cjs',
-    outfile: '.build-tools/render.cjs',
+    // CHECK_OUT must stay inside the project so external packages resolve from node_modules.
+    outfile: process.env.CHECK_OUT || '.build-tools/render.cjs',
   })
-  await import('./.build-tools/render.cjs')
+  await import('./' + (process.env.CHECK_OUT || '.build-tools/render.cjs'))
 } else {
-  cpSync('public', 'dist', { recursive: true })
+  cpSync('public', out, { recursive: true })
   writeFileSync(
-    'dist/index.html',
+    out + '/index.html',
     readFileSync('index.html', 'utf8')
       .replace('/src/main.jsx', '/app.js')
       .replace('</head>', '<link rel="stylesheet" href="/app.css"></head>'),
@@ -33,6 +36,8 @@ if (process.argv.includes('--check')) {
     await ctx.rebuild()
     await ctx.watch()
     await import('./server/index.js')
+  } else if (out !== 'dist') {
+    await build(options)
   } else {
     const client = await build({ ...options, metafile: true })
     const api = await build({

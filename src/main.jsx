@@ -28,7 +28,17 @@ import './style.css'
 import { calculate, validate, money } from './ledger'
 import { Context, useApp, Modal, matches, weight, Empty } from './ui'
 import { Trade, Detail } from './Trade'
-import { History, Inventory, Directory, Edit, Item, Reports, Settings } from './Pages'
+import {
+  History,
+  Inventory,
+  Directory,
+  Edit,
+  Item,
+  Reports,
+  Settings,
+  Statement,
+  ContactPayment,
+} from './Pages'
 import Dashboard from './Dashboard'
 
 const nav = {
@@ -264,6 +274,8 @@ const dialogs = {
   alerts: SearchBox,
   workspaces: Workspace,
   account: Account,
+  statement: Statement,
+  contactPayment: ContactPayment,
 }
 function App() {
   const [workspace, setWorkspace] = useState(
