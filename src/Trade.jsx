@@ -217,6 +217,15 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
     setText({ ...text, units: String(units / 1000) })
     quantityRef.current?.focus()
   }
+  // The unit came from the product's defaults, not from the user: say so next to the Unit field,
+  // so a number typed "in kg" is not recorded as bags or tonnes unnoticed.
+  const chosen = db.products.find((p) => p.id === t.product)
+  const usual =
+    fresh && !touched.current.unit && chosen && t.unit !== 'kg' && (chosen.unit || 'kg') === t.unit
+      ? t.unit === 'bags'
+        ? 'bags of ' + t.bag + ' kg'
+        : 'tonnes'
+      : ''
   const last = fresh ? lastPrice(t.product) : null
   const isSuggested = !!last && t.rate > 0 && t.rate === suggestion(t)
   const perKgNow = role && t.rate > 0 && t.unit !== 'kg' ? perKg(t.rate, kgPer(t.unit, t.bag) * 1000) : 0
@@ -482,6 +491,12 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
                   min={t.unit === 'bags' ? 1 : 0.001}
                   max={MAX_GRAMS / 1000 / kgPer(t.unit, t.bag || 1)}
                 />
+                {/* Bags and tonnes: always show what the number means in kilograms. */}
+                {t.unit !== 'kg' && valid && (
+                  <small className="hint weightHint">
+                    = <b>{weight(qty)}</b>
+                  </small>
+                )}
               </label>
               <label>
                 Unit
@@ -498,6 +513,11 @@ export function Trade({ type, row, copy, contact = '', product = '', warehouse }
                     { id: 't', name: 'Tonnes (t)' },
                   ]}
                 />
+                {usual && (
+                  <small className="hint usualUnit">
+                    Usual unit for {chosen.name}: {usual}
+                  </small>
+                )}
               </label>
               {t.unit === 'bags' && (
                 <label>

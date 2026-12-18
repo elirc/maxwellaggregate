@@ -70,7 +70,7 @@ function ProfitAndLoss({ pl, from, to }) {
     <article className="card">
       <div className="cardHead">
         <h2>Profit and loss</h2>
-        <CsvButton name="profit-and-loss" rows={csv} label="Export summary" describe="profit and loss" />
+        <CsvButton name="Profit-and-loss" rows={csv} label="Export summary" describe="profit and loss" />
       </div>
       <div className="plGrid">
         <table className="pl">
@@ -199,7 +199,7 @@ function Trend({ rows, expenses, to }) {
           <h2>12-month trend</h2>
           <p className="hint">Whole months up to {displayDate(end, { month: 'long', year: 'numeric' })}</p>
         </div>
-        <CsvButton name="monthly-trend" rows={csv} label="Export summary" describe="12-month trend" />
+        <CsvButton name="Monthly-trend" rows={csv} label="Export summary" describe="12-month trend" />
       </div>
       <Bars
         data={data.map((m) => ({ label: m.label.slice(0, 3), value: m.gross, value2: m.net }))}
@@ -236,7 +236,7 @@ function ByProduct({ list, products }) {
       amount('Purchase', 'due'),
     ]
   }
-  const headings = ['Purchases', 'Sales', 'Gross profit', 'Losses (at cost)', 'To collect', 'To pay']
+  const headings = ['Purchases', 'Sales', 'Gross profit', 'Losses', 'To collect', 'To pay']
   const rows = products
     .map((p) => ({ p, v: stats(list.filter((r) => r.product === p.id)) }))
     .filter(({ v }) => v.some(Boolean))
@@ -249,7 +249,7 @@ function ByProduct({ list, products }) {
     <article className="card">
       <div className="cardHead">
         <h2>Performance by product</h2>
-        <CsvButton name="by-product" rows={csv} label="Export summary" describe="performance by product" />
+        <CsvButton name="By-product" rows={csv} label="Export summary" describe="performance by product" />
       </div>
       <div className="scroll">
         <table className="cards">
@@ -290,7 +290,7 @@ function Movement({ rows, products, from, to }) {
           <h2>Stock movement</h2>
           <p className="hint">Kilograms across all warehouses. Transfers between warehouses cancel out.</p>
         </div>
-        <CsvButton name="stock-movement" rows={csv} label="Export summary" describe="stock movement" />
+        <CsvButton name="Stock-movement" rows={csv} label="Export summary" describe="stock movement" />
       </div>
       <div className="scroll">
         <table className="cards">
@@ -515,7 +515,7 @@ export function Reports() {
             <BookOpen aria-hidden="true" />
             Day book
           </button>
-          <CsvButton name="report" rows={exportTrades(list)} label="Export transactions" />
+          <CsvButton name="Report-transactions" rows={exportTrades(list)} label="Export transactions" />
           <button className="btn primary" onClick={() => window.print()}>
             <Printer aria-hidden="true" />
             Print report
@@ -526,6 +526,7 @@ export function Reports() {
         <label>
           Period
           <Select
+            aria-label="Period"
             value={preset || ''}
             placeholder="Custom dates"
             options={periods}

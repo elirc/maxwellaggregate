@@ -247,3 +247,24 @@ article.card.aging .agingGrid > .card {
 article.card.aging .buckets {
   grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
 }
+/* Bags and tonnes: the weight in kg under the quantity, and the prefilled-unit notice. */
+.hint.weightHint {
+  color: var(--text);
+  font-size: var(--t-sm);
+}
+.hint.weightHint b {
+  font-weight: 700;
+}
+.hint.usualUnit {
+  color: var(--warn);
+  font-weight: 600;
+}
+/* Laptop widths with every column shown: slightly tighter cells so long names never push the
+   Suppliers/Buyers table sideways. */
+@media screen and (min-width: 1201px) and (max-width: 1440px) {
+  table.dirTable.cards th:not(:first-child),
+  table.dirTable.cards td:not(:first-child) {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+}

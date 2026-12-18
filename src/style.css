@@ -3270,3 +3270,46 @@ td > button.plain {
     display: none;
   }
 }
+/* Laptop and tablet widths: the transactions table drops the Type word (the icon and the row's
+   accessible name keep it) and lets "204 bags × 50 kg" wrap, so long names never force a scroll. */
+@media screen and (min-width: 641px) and (max-width: 1200px) {
+  .txTable .kind {
+    font-size: 0;
+    gap: 0;
+  }
+  .txTable td.qty {
+    white-space: normal;
+    min-width: 9ch;
+  }
+  .txTable td,
+  .txTable th {
+    padding-inline: 9px;
+  }
+}
+/* Denser table cells on laptops and tablets so wide tables (directory, reports) fit. */
+@media screen and (min-width: 641px) and (max-width: 1366px) {
+  .scroll :is(td, th) {
+    padding-inline: 10px;
+  }
+  .scroll :is(td, th):first-child {
+    padding-left: 16px;
+  }
+  .scroll :is(td, th):last-child {
+    padding-right: 16px;
+  }
+}
+@media screen and (min-width: 641px) and (max-width: 1200px) {
+  .scroll :is(td, th) {
+    padding-inline: 7px;
+  }
+  .scroll table {
+    font-size: var(--t-sm);
+  }
+}
+/* Column headings may wrap onto two lines, so a long heading ("Avg days to pay", "Losses (at
+   cost)") never makes its column wider than its figures. */
+thead th {
+  white-space: normal;
+  vertical-align: bottom;
+  min-width: 7ch;
+}

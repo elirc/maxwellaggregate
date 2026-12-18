@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { blank, validate, calculate, normalize, maxWithdrawal, today, day, sum, grams } from '../src/ledger.js'
 import { expenseCategories, MAX_DUE } from '../src/ledger.js'
-import { aging, overdue, priceStats } from '../src/insights.js'
+import { aging, overdue, priceStats, stockHealth, monthly, profitAndLoss, balanceOf } from '../src/insights.js'
 import { demo } from './demo.js'
 
 // A ledger exported before round 2 (generated from commit e9b9e7a's demo, plus the quirks the old
@@ -343,6 +343,25 @@ test('demo data is valid with content on every screen across the year, at both W
       const sunrise = db.contacts.find((c) => c.name === 'Sunrise Feeds')
       const owed = sum(rows.filter((r) => r.contact === sunrise.id), (r) => r.due)
       assert.ok(owed > 0.8 * sunrise.limit && owed <= sunrise.limit, label)
+      // A believable story: one buyer just over its limit, fresh stock except one slow batch,
+      // profitable months, and this month comparable with the same days of last month.
+      const golden = db.contacts.find((c) => c.name === 'Golden Mills Ltd')
+      assert.ok(balanceOf(rows, golden.id) > golden.limit && balanceOf(rows, golden.id) < 1.15 * golden.limit, label)
+      const { expenses } = calculate(db)
+      const health = stockHealth(rows, stock)
+      for (const h of health)
+        if (h.product.name === 'Sesame') assert.equal(h.oldestAge, 120, label)
+        else assert.ok(h.oldestAge <= 90, label + ' ' + h.product.name + ' ' + h.oldestAge)
+      const months = monthly(rows, expenses, day(label, -330), label)
+      assert.ok(months.filter((m) => m.net < 0).length <= 1, label)
+      const from = label.slice(0, 8) + '01'
+      const back = new Date(from + 'T00:00Z')
+      back.setUTCMonth(back.getUTCMonth() - 1)
+      const lastFrom = back.toISOString().slice(0, 10),
+        lastTo = [lastFrom.slice(0, 8) + label.slice(8), day(from, -1)].sort()[0]
+      const now = profitAndLoss(rows, expenses, from, label),
+        before = profitAndLoss(rows, expenses, lastFrom, lastTo)
+      assert.ok(Math.abs(now.sales / before.sales - 1) <= 0.4, label + ' sales vs last month')
       assert.ok(db.expenses.some((x) => x.date.startsWith(label.slice(0, 7))), label)
     }
   } finally {

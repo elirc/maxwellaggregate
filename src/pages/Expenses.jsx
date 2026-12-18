@@ -86,7 +86,7 @@ export function Expenses() {
         </div>
         <div className="actions">
           <CsvButton
-            name="expenses"
+            name="Expenses"
             rows={list.map((x) => ({
               ID: x.ref,
               Date: x.date,

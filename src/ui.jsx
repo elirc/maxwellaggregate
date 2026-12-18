@@ -470,7 +470,7 @@ export function Transactions({ rows, short = false, party: showParty = true }) {
                       </span>
                     </td>
                   )}
-                  <td className="mHide num">{quantity(r)}</td>
+                  <td className="mHide num qty">{quantity(r)}</td>
                   <td className="tAmount num">
                     <strong>{r.value ? money(r.value) : <span className="nil">—</span>}</strong>
                     <span className="mOnly">{badges}</span>

@@ -249,13 +249,22 @@ function searchGroups(q, { rows, db, stock, expenses }) {
         {
           title: 'People',
           Icon: Users,
+          // A contact matches by name, place or phone, or by what they owe or are owed now.
           items: db.contacts
-            .filter((c) => matches(q, c.name, c.address, c.phone))
-            .map((c) => [
+            .map((c) => ({ c, owed: insights.balanceOf(rows, c.id) }))
+            .filter(({ c, owed }) => matches(q, c.name, c.address, c.phone) || amountMatch(q, [owed]))
+            .map(({ c, owed }) => [
               'person',
               { item: c },
               c.name,
-              [c.role, c.phone, c.address].filter(Boolean).join(' · '),
+              [
+                c.role,
+                owed > 0 && (c.role === 'Buyer' ? 'owes you ' : 'you owe ') + money(owed),
+                c.phone,
+                c.address,
+              ]
+                .filter(Boolean)
+                .join(' · '),
             ]),
         },
         {

@@ -68,8 +68,11 @@ function monthToDate(asOf = today()) {
     lastFrom === lastTo ? short(lastFrom) : Number(lastFrom.slice(8)) + '–' + short(lastTo)
   return { from, to: asOf, lastFrom, lastTo, basis }
 }
-function Metric({ title, value, previous, basis, Icon, color, spark, id, kg, neutral }) {
+function Metric({ title, value, previous, basis, Icon, color, spark, id, kg, neutral, none = 'nothing' }) {
   const diff = previous ? ((value - previous) / Math.abs(previous)) * 100 : 0
+  // A percentage only means something against a positive base and a moderate change; otherwise say
+  // it in words ("up from −₦30,000", "no sales on 1–18 Nov").
+  const percent = previous > 0 && Math.abs(diff) <= 300
   const min = Math.min(...spark),
     max = Math.max(...spark)
   const points = spark.map((v, i) => [i * 7 + 2, 30 - ((v - min) / (max - min || 1)) * 24])
@@ -92,16 +95,26 @@ function Metric({ title, value, previous, basis, Icon, color, spark, id, kg, neu
         )}
       </div>
       <div className="comparison">
-        {previous ? (
+        {percent ? (
           <>
             <span className={diff < 0 && !neutral ? 'negative' : neutral ? 'flat' : ''}>
               <Trend size={14} />
-              {Math.abs(diff) >= 1000 ? '999+' : Math.abs(diff).toFixed(1)}%
+              {Math.abs(diff).toFixed(1)}%
             </span>
             vs {basis}
           </>
+        ) : previous ? (
+          <>
+            <span className={value < previous && !neutral ? 'negative' : neutral ? 'flat' : ''}>
+              <Trend size={14} />
+              {value < previous ? 'down' : 'up'}
+            </span>
+            from {kg ? num(Math.round(previous / 1000)) + ' kg' : whole(previous)} on {basis}
+          </>
         ) : (
-          <>Nothing on {basis}</>
+          <>
+            {none[0].toUpperCase() + none.slice(1)} on {basis}
+          </>
         )}
       </div>
       <svg className="spark" viewBox="0 0 82 38" aria-hidden="true">
@@ -872,10 +885,13 @@ export default function Dashboard() {
       <Hero />
       <GettingStarted />
       <div className="metrics">
-        {metric('Sales this month', 'sales', Wallet, 'var(--chart-1)')}
-        {metric('Purchases this month', 'purchases', ShoppingCart, 'var(--chart-3)', { neutral: true })}
-        {metric('Gross profit this month', 'gross', TrendingUp, 'var(--chart-6)')}
-        {metric('Net profit this month', 'net', Scale, 'var(--chart-5)')}
+        {metric('Sales this month', 'sales', Wallet, 'var(--chart-1)', { none: 'no sales' })}
+        {metric('Purchases this month', 'purchases', ShoppingCart, 'var(--chart-3)', {
+          neutral: true,
+          none: 'no purchases',
+        })}
+        {metric('Gross profit this month', 'gross', TrendingUp, 'var(--chart-6)', { none: 'no profit' })}
+        {metric('Net profit this month', 'net', Scale, 'var(--chart-5)', { none: '₦0' })}
       </div>
       <p className="basis">
         Month to date ({displayDate(range.from, { day: 'numeric', month: 'short' })} to today) compared

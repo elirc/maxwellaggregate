@@ -130,7 +130,7 @@ export function Inventory() {
             onChange={(e) => choose(e.target.value)}
           />
           <Export
-            name="stock"
+            name="Stock"
             rows={list.map((h) => ({
               Product: h.product.name,
               Warehouse: place?.name || 'All',

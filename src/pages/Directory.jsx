@@ -124,11 +124,11 @@ export function Directory({ page }) {
                   <th className="num">{owedLabel(role)}</th>
                   <th className="num">Overdue</th>
                   <th className="num">Total value</th>
-                  {buyer && <th className="num bHide">Gross profit</th>}
+                  {buyer && <th className="num bHide xl">Gross profit</th>}
                   <th className="num bHide">Trades</th>
                   <th className="num bHide xl">Weight</th>
                   <th className="nowrap">Last trade</th>
-                  <th className="num bHide">Avg days to pay</th>
+                  <th className="num bHide xl">Days to pay</th>
                   <th>
                     <span className="sr">Actions</span>
                   </th>
@@ -156,7 +156,7 @@ export function Directory({ page }) {
                       {whole(c.value)}
                     </td>
                     {buyer && (
-                      <td className={'num bHide' + (c.profit < 0 ? ' red' : '')} data-label="Gross profit">
+                      <td className={'num bHide xl' + (c.profit < 0 ? ' red' : '')} data-label="Gross profit">
                         {whole(c.profit)}
                       </td>
                     )}
@@ -169,7 +169,7 @@ export function Directory({ page }) {
                     <td className="nowrap" data-label="Last trade">
                       {c.lastDate ? displayDate(c.lastDate) : <Nil />}
                     </td>
-                    <td className="num bHide" data-label="Avg days to pay">
+                    <td className="num bHide xl" data-label="Days to pay">
                       {c.daysToPay == null ? <Nil /> : payDays(c.daysToPay)}
                     </td>
                     <td className="rowActions cardChevron">
