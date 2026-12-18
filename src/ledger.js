@@ -1,0 +1,198 @@
+export const today = () => new Date(Date.now() + 3600000).toISOString().slice(0, 10)
+export const day = (iso, n) => new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10)
+export const sum = (rows, fn) => rows.reduce((a, b) => a + fn(b), 0)
+export const types = ['Purchase', 'Sale', 'Transfer', 'Loss']
+export const id = () => crypto.randomUUID()
+export const num = (n) => n.toLocaleString('en-NG', { maximumFractionDigits: 3 })
+export const money = (k) => (k < 0 ? '−' : '') + '₦' + num(Math.abs(k) / 100)
+export const displayDate = (d, options = { day: 'numeric', month: 'short', year: 'numeric' }) =>
+  new Date(d + 'T12:00Z').toLocaleDateString('en-GB', { ...options, timeZone: 'UTC' })
+export function blank() {
+  return {
+    profile: { business: 'My business', name: 'Owner', phone: '', address: '' },
+    warehouses: [{ id: id(), name: 'Main warehouse', address: '' }],
+    products: [],
+    contacts: [],
+    entries: [],
+  }
+}
+function check(ok, reason = 'Invalid ledger data.') {
+  if (!ok) throw new Error(reason)
+}
+function str(value, max = 100, required = false) {
+  check(
+    typeof value === 'string' && value.length <= max && (!required || value.trim()),
+    required ? 'Enter a valid name or reference.' : 'Invalid or overly long text.',
+  )
+}
+function amount(v, min = 0, max = 1e14) {
+  check(
+    Number.isSafeInteger(v) && v >= min && v <= max,
+    'Check quantities and prices. Use positive values within the supported range.',
+  )
+}
+function date(v) {
+  check(
+    typeof v === 'string' &&
+      /^\d{4}-\d\d-\d\d$/.test(v) &&
+      v >= '1900-01-01' &&
+      v <= today() &&
+      day(v, 0) === v,
+    'Enter a valid date up to today.',
+  )
+}
+export function total(t) {
+  const value = Number((BigInt(t.units) * BigInt(t.rate) + 500n) / 1000n)
+  return value
+}
+export function grams(t) {
+  return t.units * (t.unit === 'bags' ? t.bag : t.unit === 't' ? 1000 : 1)
+}
+export function validate(db) {
+  const { profile, warehouses, products, contacts, entries } = db
+  str(profile.business, 80, true)
+  str(profile.name, 80, true)
+  str(profile.phone, 40)
+  str(profile.address, 250)
+  check(warehouses.length, 'Keep at least one warehouse.')
+  const ids = new Set(),
+    names = new Set()
+  function unique(e) {
+    str(e.id, 80, true)
+    check(/^[\w-]+$/.test(e.id) && !ids.has(e.id), 'Duplicate or invalid identifier.')
+    ids.add(e.id)
+  }
+  for (const list of [warehouses, products, contacts, entries]) {
+    check(Array.isArray(list))
+    for (const e of list) {
+      unique(e)
+      if (list === entries) continue
+      str(e.name, 80, true)
+      const key = [
+        list === warehouses ? 'warehouse' : list === products ? 'product' : e.role,
+        e.name.trim().toLowerCase(),
+      ].join(':')
+      check(!names.has(key), 'This name is already in use.')
+      names.add(key)
+      if (list === products) amount(e.threshold, 0, 1e12)
+      else str(e.address, 250)
+      if (list === contacts) {
+        check(['Supplier', 'Buyer'].includes(e.role))
+        str(e.phone, 40)
+      }
+    }
+  }
+  for (const t of entries) {
+    check(types.includes(t.type))
+    date(t.date)
+    str(t.note, 500)
+    check(
+      products.some((x) => x.id === t.product),
+      'Select a product.',
+    )
+    check(
+      warehouses.some((x) => x.id === t.warehouse),
+      'Select a warehouse.',
+    )
+    check(['kg', 't', 'bags'].includes(t.unit))
+    amount(t.units, 1, 1e12)
+    if (t.unit === 'bags') {
+      check(t.units % 1000 === 0, 'Enter a whole number of bags.')
+      amount(t.bag, 1, 1000)
+    }
+    amount(grams(t), 1, 1e12)
+    if (t.type === 'Transfer')
+      check(
+        warehouses.some((x) => x.id === t.to && x.id !== t.warehouse),
+        'Select a different destination.',
+      )
+    if (['Purchase', 'Sale'].includes(t.type)) {
+      check(
+        contacts.some(
+          (x) => x.id === t.contact && x.role === (t.type === 'Purchase' ? 'Supplier' : 'Buyer'),
+        ),
+        'Select the trading partner.',
+      )
+      amount(t.rate, 1)
+      amount(total(t), 1)
+      amount(t.fee)
+      check(Array.isArray(t.payments))
+      for (const p of t.payments) {
+        unique(p)
+        amount(p.amount, 1)
+        date(p.date)
+        check(p.date >= t.date, 'Payment cannot precede the transaction.')
+      }
+      amount(
+        sum(t.payments, (p) => p.amount),
+        0,
+        total(t),
+      )
+    } else check(t.rate === 0 && t.fee === 0 && t.payments.length === 0 && !t.contact)
+  }
+  return calculate(db)
+}
+// Amounts use kobo, stock uses grams. Consume the oldest available lot at the source.
+// Last withdrawal takes all residual kobo, avoiding cumulative rounding drift.
+export function calculate(db) {
+  const lots = [],
+    rows = [],
+    catalog = new Map([...db.products, ...db.contacts, ...db.warehouses].map((e) => [e.id, e]))
+  const entries = db.entries
+    .map((t, i) => ({ ...t, sequence: i, ref: 'TX-' + t.id.slice(0, 8).toUpperCase() }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+  for (const t of entries) {
+    const qty = grams(t),
+      value = total(t),
+      paid = sum(t.payments, (p) => p.amount)
+    const row = {
+      ...t,
+      qty,
+      value,
+      paid,
+      due: value - paid,
+      status: paid === value ? 'Paid' : paid ? 'Partial' : 'Unpaid',
+      sources: [],
+      cost: 0,
+      profit: 0,
+      item: catalog.get(t.product),
+      person: catalog.get(t.contact),
+      location: catalog.get(t.warehouse),
+      destination: catalog.get(t.to),
+    }
+    if (t.type === 'Purchase') {
+      lots.push({ source: row, warehouse: t.warehouse, qty, cost: value + t.fee })
+    } else {
+      let left = qty
+      const available = lots
+        .filter((l) => l.qty && l.warehouse === t.warehouse && l.source.product === t.product)
+        .sort(
+          (a, b) => a.source.date.localeCompare(b.source.date) || a.source.sequence - b.source.sequence,
+        )
+      for (const l of available) {
+        const used = Math.min(left, l.qty)
+        const cost = Number(
+          (BigInt(l.cost) * BigInt(used) + BigInt(Math.floor(l.qty / 2))) / BigInt(l.qty),
+        )
+        l.qty -= used
+        l.cost -= cost
+        left -= used
+        row.sources.push({ source: l.source, qty: used, cost })
+        row.cost += cost
+        if (t.type === 'Transfer') lots.push({ source: l.source, warehouse: t.to, qty: used, cost })
+        if (!left) break
+      }
+      check(
+        !left,
+        `Insufficient ${row.item.name} at ${row.location.name} on ${displayDate(t.date)} for ${row.ref}. Available: ${num((qty - left) / 1000)} kg.`,
+      )
+      if (t.type === 'Sale') row.profit = value - row.cost - t.fee
+    }
+    rows.push(row)
+  }
+  const stock = db.products.map((p) => {
+    const batches = lots.filter((l) => l.qty && l.source.product === p.id)
+    return { ...p, batches, qty: sum(batches, (l) => l.qty), cost: sum(batches, (l) => l.cost) }
+  })
+  return { rows: rows.reverse(), stock, lots: lots.filter((l) => l.qty), catalog }
+}
