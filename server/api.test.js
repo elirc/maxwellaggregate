@@ -1,12 +1,13 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync, existsSync } from 'node:fs'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { demo } from './demo.js'
-import { blank, validate } from '../src/ledger.js'
+import { blank, validate, normalize, today, day } from '../src/ledger.js'
 
 // Each test runs its own server (TEST_SERVER may point at the release bundle) on an OS-assigned
 // port with its own data folder, so the tests can run concurrently.
@@ -244,7 +245,7 @@ describe('API', { concurrency: true }, () => {
       old.prepare('INSERT INTO history VALUES (?,?,?,?,?,?)').run('business', 1, 'x', 'Old', 0, legacy)
       old.close()
       const ledger = demo()
-      const size = Buffer.byteLength(JSON.stringify(ledger))
+      const size = Buffer.byteLength(JSON.stringify(normalize(ledger)))
       // Room for exactly 8 demo-sized snapshots.
       const server = await start(dir, { HISTORY_BYTES: String(size * 8 + 10) })
       const check = new DatabaseSync(join(dir, 'ledger.sqlite'))
@@ -288,7 +289,8 @@ describe('API', { concurrency: true }, () => {
       old.exec(
         'CREATE TABLE workspaces (name TEXT PRIMARY KEY, version INTEGER NOT NULL, ledger TEXT NOT NULL)',
       )
-      const business = demo()
+      // A real pre-round-2 ledger: no expenses, due dates, terms, limits, units or bank details.
+      const business = JSON.parse(readFileSync(new URL('./fixtures/v1-backup.json', import.meta.url)))
       business.profile.business = 'Legacy trading'
       const insert = old.prepare('INSERT INTO workspaces VALUES (?,?,?)')
       insert.run('business', 7, JSON.stringify(business))
@@ -299,7 +301,12 @@ describe('API', { concurrency: true }, () => {
       try {
         const current = await server.read('business')
         assert.equal(current.version, 7)
-        assert.deepEqual(current.db, business)
+        // Served with the new optional fields filled in; the stored text is untouched until a save.
+        assert.deepEqual(current.db, normalize(business))
+        assert.deepEqual(current.db.expenses, [])
+        const raw = new DatabaseSync(join(dir, 'ledger.sqlite'))
+        assert.equal(raw.prepare("SELECT ledger FROM workspaces WHERE name='business'").get().ledger, JSON.stringify(business))
+        raw.close()
         const versions = await server.history('business')
         assert.deepEqual(
           versions.map((v) => [v.version, v.label, v.entries, v.current]),
@@ -318,9 +325,144 @@ describe('API', { concurrency: true }, () => {
             [7, 'Earliest saved version'],
           ],
         )
+        // Restoring the old snapshot normalizes it too.
         const undo = await server.restore('business', 8, 7)
         assert.equal(undo.json.version, 9)
-        assert.deepEqual(undo.json.db, business)
+        assert.deepEqual(undo.json.db, normalize(business))
+        assert.deepEqual((await server.read('business')).db, normalize(business))
+      } finally {
+        await server.stop()
+      }
+    }),
+  )
+
+  test(
+    'saves are normalized: unknown keys dropped, defaults filled, new fields round-trip',
+    workspace(async (dir) => {
+      const server = await start(dir)
+      try {
+        const { version, db } = await server.read('business')
+        const sent = structuredClone(db)
+        sent.junk = 'x'
+        sent.profile.bank = 'GTBank 0123456789'
+        sent.products = [{ id: 'p', name: 'Maize', threshold: 0, unit: 'bags', bag: 100, colour: 'gold' }]
+        sent.contacts = [
+          { id: 's', name: 'S', role: 'Supplier', phone: '', address: '' },
+          { id: 'b', name: 'B', role: 'Buyer', phone: '', address: '', terms: 14, limit: 5000000 },
+        ]
+        const w = sent.warehouses[0].id
+        const base = { warehouse: w, product: 'p', to: w, unit: 'kg', units: 10000, bag: 50, fee: 0, payments: [], note: '', extra: 1 }
+        sent.entries = [
+          { ...base, id: 'e1', type: 'Purchase', date: today(), contact: 's', rate: 100 },
+          { ...base, id: 'e2', type: 'Sale', date: today(), contact: 'b', rate: 200, units: 5000, dueDate: day(today(), 14) },
+        ]
+        sent.expenses = [{ id: 'x1', date: today(), category: 'Wages', amount: 500000, note: 'June', by: 'me' }]
+        assert.equal((await server.save('business', sent, version)).status, 200)
+        const back = (await server.read('business')).db
+        assert.deepEqual(back, normalize(sent))
+        assert.equal('junk' in back, false)
+        assert.equal('colour' in back.products[0], false)
+        assert.deepEqual([back.entries[0].to, 'bag' in back.entries[0], 'extra' in back.entries[0]], ['', false, false])
+        assert.equal(back.entries[1].dueDate, day(today(), 14))
+        assert.deepEqual(back.expenses, [{ id: 'x1', date: today(), category: 'Wages', amount: 500000, note: 'June' }])
+        assert.equal(back.contacts[0].terms, 0)
+        const rejected = await server.save('business', { ...back, expenses: [{ ...back.expenses[0], category: 'Bribes' }] }, version + 1)
+        assert.equal(rejected.status, 400)
+        assert.match(rejected.json.error, /expense category/)
+      } finally {
+        await server.stop()
+      }
+    }),
+  )
+
+  test(
+    'oversize bodies get a JSON 413 and only local Host / Origin headers are served',
+    workspace(async (dir) => {
+      const server = await start(dir)
+      try {
+        const big = await server.call('business', 'PUT', '{"version":1,"db":"' + 'x'.repeat(21 * 1024 * 1024) + '"}')
+        assert.equal(big.status, 413)
+        assert.match(big.json.error, /20 MB/)
+        const port = new URL(server.base).port
+        const raw = (headers) =>
+          new Promise((resolve, reject) => {
+            const req = http.request({ host: '127.0.0.1', port, path: '/api/business', headers }, (res) => {
+              res.resume()
+              res.on('end', () => resolve(res.statusCode))
+            })
+            req.on('error', reject)
+            req.end()
+          })
+        const cases = [
+          [{ Host: '127.0.0.1:' + port }, 200],
+          [{ Host: 'localhost:' + port }, 200],
+          [{ Host: '127.0.0.1:' + port, Origin: 'http://127.0.0.1:' + port }, 200],
+          // DNS rebinding: a foreign name that resolves to this machine.
+          [{ Host: 'evil.example:' + port }, 403],
+          [{ Host: 'localhost.evil.example' }, 403],
+          [{ Host: '127.0.0.1:' + port, Origin: 'null' }, 403],
+          [{ Host: '127.0.0.1:' + port, Origin: 'http://localhost:' + port }, 403],
+          [{ Host: '127.0.0.1:' + port, Origin: 'http://127.0.0.1:1' }, 403],
+        ]
+        for (const [headers, status] of cases) assert.equal(await raw(headers), status, JSON.stringify(headers))
+      } finally {
+        await server.stop()
+      }
+    }),
+  )
+
+  test(
+    'automatic daily backups are written on start and kept 14 daily plus 12 monthly',
+    workspace(async (dir) => {
+      // A year of older daily backups from earlier runs, plus files that are not backups.
+      const folder = join(dir, 'backups')
+      mkdirSync(folder)
+      const dates = []
+      for (let n = 1; n <= 400; n++) dates.push(day(today(), -n))
+      for (const date of dates) writeFileSync(join(folder, 'business-' + date + '.json'), '{}')
+      writeFileSync(join(folder, 'notes.txt'), 'keep me')
+      writeFileSync(join(folder, 'demo-2020-01-01.json'), '{}')
+      const server = await start(dir)
+      try {
+        const name = 'business-' + today() + '.json'
+        const written = JSON.parse(readFileSync(join(folder, name), 'utf8'))
+        assert.deepEqual(written, (await server.read('business')).db)
+        const { json } = await server.call('business/backups')
+        assert.equal(json.dir, folder)
+        const list = json.backups.map((b) => b.date)
+        // Newest 14 days (today included), then the newest file of each earlier month, 12 months in all.
+        const daily = [today(), ...dates].slice(0, 14)
+        assert.deepEqual(list.slice(0, 14), daily)
+        const months = [...new Set(list.map((d) => d.slice(0, 7)))]
+        assert.equal(months.length, Math.max(12, new Set(daily.map((d) => d.slice(0, 7))).size))
+        for (const d of list.slice(14)) assert.equal(list.find((x) => x.startsWith(d.slice(0, 7))), d)
+        assert.ok(json.backups.every((b) => b.file === 'business-' + b.date + '.json' && b.size > 0))
+        assert.equal(json.backups[0].size, Buffer.byteLength(JSON.stringify(written)))
+        assert.ok(existsSync(join(folder, 'notes.txt')))
+        assert.ok(readdirSync(folder).every((f) => !f.endsWith('.tmp')))
+        // The demo workspace keeps its own set; one old file plus today's.
+        assert.deepEqual((await server.call('demo/backups')).json.backups.map((b) => b.date), [today(), '2020-01-01'])
+        // A later save the same day does not overwrite today's backup.
+        const { version, db } = await server.read('business')
+        await server.save('business', { ...db, profile: { ...db.profile, business: 'Changed' } }, version)
+        assert.notEqual(JSON.parse(readFileSync(join(folder, name), 'utf8')).profile.business, 'Changed')
+        assert.equal((await server.call('nope/backups')).status, 404)
+      } finally {
+        await server.stop()
+      }
+    }),
+  )
+
+  test(
+    'the first save of a new day writes that day\'s backup',
+    workspace(async (dir) => {
+      const server = await start(dir)
+      try {
+        const name = join(dir, 'backups', 'business-' + today() + '.json')
+        rmSync(name) // as if the server had started yesterday
+        const { version, db } = await server.read('business')
+        await server.save('business', { ...db, profile: { ...db.profile, business: 'Today' } }, version)
+        assert.equal(JSON.parse(readFileSync(name, 'utf8')).profile.business, 'Today')
       } finally {
         await server.stop()
       }

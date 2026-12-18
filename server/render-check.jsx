@@ -1,59 +1,87 @@
-// Run the React views against real computed ledger data, including the empty business case.
+// Run the React views against real computed ledger data: the demo, an empty business, and a ledger
+// saved before round 2 (the frozen fixture, normalized as the server serves it). Every failure is
+// collected and reported together.
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { demo } from './demo.js'
-import { validate, blank } from '../src/ledger.js'
+import { validate, blank, normalize } from '../src/ledger.js'
 import { Context } from '../src/ui.jsx'
 import Dashboard from '../src/Dashboard.jsx'
 import { Trade, Detail } from '../src/Trade.jsx'
 import { History, Inventory, Directory, Item, Edit, Reports, Settings } from '../src/Pages.jsx'
 import { Statement, ContactPayment } from '../src/Pages.jsx'
+
+const fixture = normalize(JSON.parse(readFileSync('server/fixtures/v1-backup.json', 'utf8')))
 let count = 0
-for (const db of [demo(), blank()]) {
+const failures = []
+for (const [name, db] of [
+  ['demo', demo()],
+  ['empty', blank()],
+  ['pre-round-2', fixture],
+]) {
   const ledger = validate(db)
-  function render(node, label) {
-    const text = renderToStaticMarkup(
-      <Context.Provider value={{ db, ...ledger }}>{node}</Context.Provider>,
-    )
-    assert.ok(text.includes(label), label + ' missing')
-    assert.doesNotMatch(text, /NaN|undefined|Infinity/)
+  const traded = db.entries.length > 0
+  function render(node, label, absent = []) {
+    const where = `${name}: ${node.type.name || node.type}${node.props.type ? ' ' + node.props.type : ''}${node.props.page ? ' ' + node.props.page : ''}${node.props.kind ? ' ' + node.props.kind : ''}`
+    let text
+    try {
+      text = renderToStaticMarkup(
+        <Context.Provider value={{ db, ...ledger, theme: 'light', setTheme() {}, workspace: 'business' }}>
+          {node}
+        </Context.Provider>,
+      )
+    } catch (error) {
+      failures.push(`${where} threw ${error.stack.split('\n').slice(0, 3).join(' | ')}`)
+      return
+    }
+    for (const want of [label].flat()) if (!text.includes(want)) failures.push(`${where}: "${want}" missing`)
+    for (const bad of [/NaN|undefined|Infinity|Invalid Date/, ...absent].flat()) {
+      const hit = typeof bad === 'string' ? text.includes(bad) && bad : bad.exec(text)?.[0]
+      if (hit) failures.push(`${where}: unexpected "${hit}"`)
+    }
     count++
   }
-  render(<Dashboard />, db.entries.length ? '24,850' : 'Record a purchase')
-  // Agent U: dashboard panels, onboarding checklist and empty states.
-  render(<Dashboard />, 'Outstanding')
-  render(<Dashboard />, db.entries.length ? 'Top this month' : 'Getting started')
-  render(<Dashboard />, db.entries.length ? 'Restock' : '0 of 4 done')
-  render(<Dashboard />, db.entries.length ? 'vs end of last month' : 'No sales recorded yet this month')
-  render(<Inventory />, 'Warehouse stock')
+  const sale = ledger.rows.find((r) => r.type === 'Sale'),
+    transfer = ledger.rows.find((r) => r.type === 'Transfer'),
+    buyer = db.contacts.find((c) => c.role === 'Buyer'),
+    stocked = ledger.stock.find((p) => p.qty > 0)
+  render(<Dashboard />, traded ? '24,850' : 'Record a purchase')
+  if (traded) render(<Dashboard />, 'Outstanding')
+  render(<Dashboard />, traded ? 'Top this month' : 'Getting started')
+  render(<Dashboard />, traded ? 'Restock' : 'Getting started')
+  render(<Inventory />, traded ? ['Warehouses', 'Days of cover', 'At last selling price'] : 'Warehouses')
   render(<Trade type="Purchase" />, 'Supplier')
   render(<Trade type="Sale" />, 'Buyer')
   render(<Trade type="Transfer" />, 'To warehouse')
   render(<Trade type="Loss" />, 'Record loss')
   render(<History page="Transactions" />, 'Transactions')
+  render(<History page="Sales" />, 'Average price')
   render(<Directory page="Suppliers" />, 'Suppliers')
-  render(<Reports />, 'Performance by product')
+  render(<Directory page="Buyers" />, 'Buyers owe you')
+  render(<Reports />, traded ? ['Performance by product', 'Prices per kg'] : 'No trades or expenses')
+  render(<Reports />, 'Ageing of debts')
   render(<Settings />, 'Business profile')
-  render(<Edit kind="Buyer" />, 'Buyer name')
-  if (db.entries.length) {
-    render(<Detail row={ledger.rows[0]} />, 'Source purchases')
-    render(<Item item={ledger.stock[0]} />, 'Stock by batch')
-    render(<Item item={db.contacts[0]} />, 'Transaction history')
-    // Agent F: statements, bulk payments, delete guard, trade helpers.
-    const buyer = db.contacts.find((c) => c.role === 'Buyer')
-    render(<Statement item={buyer} />, 'Balance to collect')
-    render(<ContactPayment item={buyer} />, 'Outstanding')
-    render(<Item item={buyer} />, 'Statement')
-    render(<Edit kind="Product" item={db.products[0]} />, 'Delete product')
-    render(<Detail row={ledger.rows.find((r) => r.type === 'Sale')} />, 'Record similar')
-    render(<Trade type="Sale" copy={db.entries.find((e) => e.type === 'Sale')} />, 'Available at')
-  }
-  // Agent FB: outstanding amounts table and transfer routes.
-  render(<Reports />, 'Outstanding balances from this period')
-  if (db.entries.length) render(<Inventory />, 'Kaduna Depot → Kano Central')
-  render(<Reports />, 'Aging of balances')
-  render(<Reports />, 'Prices per kg')
   render(<Settings />, 'Version history')
+  render(<Edit kind="Buyer" />, ['Buyer name', 'Credit limit'])
+  render(<Edit kind="Product" />, 'Usual unit')
+  if (traded) {
+    render(<Detail row={ledger.rows[0]} />, 'Record similar')
+    render(<Detail row={sale} />, ['Taken from these purchases', 'Sales receipt', 'Print waybill', 'Record similar'])
+    render(<Detail row={transfer} />, 'Waybill')
+    render(<Item item={ledger.stock[0]} />, ['Stock by batch', 'Days of stock left'])
+    render(<Item item={db.contacts[0]} />, 'Transaction history')
+    render(<Item item={buyer} />, 'Statement')
+    render(<Statement item={buyer} />, 'Owes you')
+    render(<ContactPayment item={buyer} />, 'Owes you')
+    render(<Edit kind="Product" item={db.products[0]} />, 'Delete product')
+    render(<Trade type="Sale" copy={db.entries.find((e) => e.type === 'Sale')} />, 'Available at')
+    render(<Trade type="Sale" product={stocked.id} />, 'Use all available')
+  }
+  if (traded) render(<Inventory />, 'Kaduna Depot → Kano Central')
+}
+if (failures.length) {
+  console.error(failures.length + ' React view checks failed:\n' + failures.join('\n'))
+  process.exit(1)
 }
 console.log(count + ' React view checks passed')

@@ -276,7 +276,7 @@ test('impossible calendar dates are rejected with the date message', () => {
   for (const date of ['2025-13-45', '2025-02-30', '2025-00-10', '1899-12-31', day(today(), 1)]) {
     const { db, record } = setup()
     record('Purchase', 1, { date })
-    assert.throws(() => validate(db), { constructor: Error, message: 'Enter a valid date up to today.' })
+    assert.throws(() => validate(db), { constructor: Error, message: 'Enter a date between 1 Jan 1900 and today.' })
   }
 })
 test('money shows whole naira without decimals and other amounts with exactly two', () => {

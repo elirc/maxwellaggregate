@@ -16,13 +16,19 @@ import {
   Circle,
   Plus,
   ChevronRight,
+  Banknote,
+  AlarmClock,
+  Scale,
 } from 'lucide-react'
 import { today, sum, money, num, displayDate, day } from './ledger'
-import { aging } from './insights'
+import { aging, profitAndLoss, overdue, daybook, stockHealth } from './insights'
 import { useApp, weight, Transactions, Select, NewTrade, Empty } from './ui'
+import { Curve, compact } from './charts'
 
-const green = '#148453',
-  gold = '#eda326'
+const green = 'var(--chart-1)',
+  gold = 'var(--chart-3)'
+// KPI cards and lists show whole naira; exact kobo stay in the detail views.
+const whole = (k) => money(Math.round(k / 100) * 100)
 function series(rows, period) {
   const end = today()
   const monthly = period !== 'Last 7 days',
@@ -49,114 +55,61 @@ function series(rows, period) {
     }
   })
 }
-// Monotone cubic through the points (Steffen's method, as in d3's curveMonotoneX). Each segment
-// stays between its two end values, so the line never dips below ₦0 or overshoots a peak.
-const round = (v) => Math.round(v * 100) / 100
-function path(points) {
-  const n = points.length
-  if (n < 3) return points.map(([x, y], i) => (i ? ' L' : 'M') + round(x) + ',' + round(y)).join('')
-  const width = (i) => points[i + 1][0] - points[i][0]
-  const secant = (i) => (points[i + 1][1] - points[i][1]) / (width(i) || 1)
-  const tangent = points.map((_, i) => {
-    if (!i || i === n - 1) return 0
-    const s0 = secant(i - 1),
-      s1 = secant(i),
-      p = (s0 * width(i) + s1 * width(i - 1)) / (width(i - 1) + width(i))
-    return (Math.sign(s0) + Math.sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), Math.abs(p) / 2)
-  })
-  tangent[0] = (3 * secant(0) - tangent[1]) / 2
-  tangent[n - 1] = (3 * secant(n - 2) - tangent[n - 2]) / 2
-  return points
-    .map(([x, y], i) => {
-      if (!i) return 'M' + round(x) + ',' + round(y)
-      const [a, b] = points[i - 1],
-        dx = (x - a) / 3
-      return (
-        ' C' +
-        [a + dx, b + tangent[i - 1] * dx, x - dx, y - tangent[i] * dx, x, y].map(round).join(' ')
-      )
-    })
-    .join('')
+// Month to date compared with the same days of last month (1–18 Dec vs 1–18 Nov).
+function monthToDate(asOf = today()) {
+  const from = asOf.slice(0, 8) + '01'
+  const d = new Date(from + 'T00:00Z')
+  d.setUTCMonth(d.getUTCMonth() - 1)
+  const lastFrom = d.toISOString().slice(0, 10)
+  const lastEnd = day(from, -1)
+  const lastTo = [lastFrom.slice(0, 8) + asOf.slice(8, 10), lastEnd].sort()[0]
+  const short = (iso) => displayDate(iso, { day: 'numeric', month: 'short' })
+  const basis =
+    lastFrom === lastTo ? short(lastFrom) : Number(lastFrom.slice(8)) + '–' + short(lastTo)
+  return { from, to: asOf, lastFrom, lastTo, basis }
 }
-function Curve({ points, color, id, bottom, spark }) {
-  const line = path(points)
-  return (
-    <g>
-      <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity={spark ? 0.21 : 0.16} />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path
-        d={line + ' L' + points.at(-1)[0] + ' ' + bottom + ' L' + points[0][0] + ' ' + bottom + ' Z'}
-        fill={'url(#' + id + ')'}
-      />
-      <path d={line} fill="none" stroke={color} strokeWidth={spark ? 1.8 : 2.7} strokeLinecap="round" />
-    </g>
-  )
-}
-function Metric({ data, field, title, Icon, color }) {
-  const values = data.map((d) => d[field]),
-    value = values.at(-1),
-    previous = values.at(-2)
+function Metric({ title, value, previous, basis, Icon, color, spark, id, kg, neutral }) {
   const diff = previous ? ((value - previous) / Math.abs(previous)) * 100 : 0
-  const min = Math.min(...values),
-    max = Math.max(...values)
-  const points = values.map((v, i) => [i * 7 + 2, 30 - ((v - min) / (max - min || 1)) * 24])
+  const min = Math.min(...spark),
+    max = Math.max(...spark)
+  const points = spark.map((v, i) => [i * 7 + 2, 30 - ((v - min) / (max - min || 1)) * 24])
   const Trend = diff < 0 ? ArrowDownRight : ArrowUpRight
   return (
-    <article
-      className="card metric"
-      title={
-        field === 'stock' ? 'Current stock across warehouses' : 'Month to date · ' + data.at(-1).key
-      }
-    >
-      <div className="metricTitle">
-        <i style={{ color, background: color + '17' }}>
+    <article className="card metric">
+      <h2 className="metricTitle">
+        <i style={{ color, background: 'color-mix(in srgb, ' + color + ' 14%, transparent)' }}>
           <Icon size={19} />
         </i>
         {title}
-      </div>
+      </h2>
       <div className="value">
-        {field === 'stock' ? (
+        {kg ? (
           <>
-            {num(value / 1000)} <small>kg</small>
+            {num(Math.round(value / 1000))} <small>kg</small>
           </>
         ) : (
-          money(value)
+          whole(value)
         )}
       </div>
       <div className="comparison">
-        {previous !== 0 ? (
+        {previous ? (
           <>
-            <span className={diff < 0 ? 'negative' : ''}>
+            <span className={diff < 0 && !neutral ? 'negative' : neutral ? 'flat' : ''}>
               <Trend size={14} />
-              {Math.abs(diff).toFixed(1)}%
-            </span>{' '}
-            {field === 'stock' ? 'vs end of last month' : 'vs last month'}
+              {Math.abs(diff) >= 1000 ? '999+' : Math.abs(diff).toFixed(1)}%
+            </span>
+            vs {basis}
           </>
-        ) : field === 'stock' ? (
-          'All warehouses'
         ) : (
-          'This month'
+          <>Nothing on {basis}</>
         )}
       </div>
       <svg className="spark" viewBox="0 0 82 38" aria-hidden="true">
-        <Curve spark points={points} bottom={38} id={field} color={color} />
+        <Curve spark points={points} bottom={38} id={'spark-' + id} color={color} />
       </svg>
     </article>
   )
 }
-const compact = (k) =>
-  '₦' +
-  (k >= 1e11
-    ? num(k / 1e11) + 'B'
-    : k >= 1e8
-      ? num(k / 1e8) + 'M'
-      : k >= 1e5
-        ? num(k / 1e5) + 'k'
-        : num(k / 100))
 function TradingChart() {
   const { rows } = useApp(),
     [period, setPeriod] = useState('Last 12 months'),
@@ -204,12 +157,28 @@ function TradingChart() {
           Purchases
         </span>
       </div>
-      <div ref={ref} className="plot">
+      <div
+        ref={ref}
+        className="plot"
+        tabIndex={empty ? -1 : 0}
+        role="group"
+        aria-label={'Sales and purchases, ' + period.toLowerCase() + '. Use the arrow keys to read each period.'}
+        aria-describedby="trading-data"
+        onBlur={() => setHover(null)}
+        onKeyDown={(e) => {
+          const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+          if (e.key === 'Escape') setHover(null)
+          if (e.key === 'Home') setHover(0)
+          if (e.key === 'End') setHover(data.length - 1)
+          if (!step) return
+          e.preventDefault()
+          setHover((h) => Math.min(data.length - 1, Math.max(0, h === null ? data.length - 1 : h + step)))
+        }}
+      >
         <svg
           width="100%"
           height="215"
-          role="img"
-          aria-label="Sales and purchases over time"
+          aria-hidden="true"
           onPointerLeave={() => setHover(null)}
           onPointerMove={(e) =>
             setHover(
@@ -237,7 +206,7 @@ function TradingChart() {
                 x2={end}
                 y1={y(i * step)}
                 y2={y(i * step)}
-                stroke="#e8ece9"
+                style={{ stroke: 'var(--chart-grid)' }}
                 strokeDasharray={i ? '4 4' : ''}
               />
             </g>
@@ -266,7 +235,7 @@ function TradingChart() {
                 x2={x(hover)}
                 y1={10}
                 y2={bottom}
-                stroke="#9ca9a3"
+                style={{ stroke: 'var(--chart-axis)' }}
                 strokeDasharray="3 3"
               />
               {['sales', 'purchases'].map((k, i) => (
@@ -275,8 +244,7 @@ function TradingChart() {
                   cx={x(hover)}
                   cy={y(active[k])}
                   r={5}
-                  fill={i ? gold : green}
-                  stroke="white"
+                  style={{ fill: i ? gold : green, stroke: 'var(--surface)' }}
                   strokeWidth={2}
                 />
               ))}
@@ -285,23 +253,48 @@ function TradingChart() {
         </svg>
         {empty && <div className="plotEmpty">No purchases or sales in this period</div>}
         {active && !empty && (
-          <div className="tip" style={{ left: Math.max(0, Math.min(w - 178, x(hover) - 84)) }}>
+          <div
+            className="tip"
+            role="status"
+            style={{ left: Math.max(0, Math.min(w - 178, x(hover) - 84)) }}
+          >
             <strong>
               {active.label} · {active.key}
             </strong>
             <div>
-              Sales <b>{money(active.sales)}</b>
+              Sales <b>{whole(active.sales)}</b>
             </div>
             <div>
-              Purchases <b>{money(active.purchases)}</b>
+              Purchases <b>{whole(active.purchases)}</b>
             </div>
           </div>
         )}
       </div>
+      <div className="sr" id="trading-data">
+      <table>
+        <caption>Sales and purchases, {period.toLowerCase()}</caption>
+        <thead>
+          <tr>
+            <th>Period</th>
+            <th>Sales</th>
+            <th>Purchases</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => (
+            <tr key={d.key}>
+              <th>{d.label + ' ' + d.key.slice(0, 4)}</th>
+              <td>{whole(d.sales)}</td>
+              <td>{whole(d.purchases)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
     </article>
   )
 }
-const palette = ['#126946', '#68ae72', '#f0b540', '#f08752', '#8299cf', '#9c7dbe']
+const palette = [1, 2, 3, 4, 5, 6].map((n) => 'var(--chart-' + n + ')')
 function Stock() {
   const { stock, go, open } = useApp(),
     [hover, setHover] = useState(null)
@@ -338,7 +331,7 @@ function Stock() {
                     r="85"
                     cx="100"
                     cy="100"
-                    stroke={palette[i]}
+                    style={{ stroke: palette[i] }}
                     transform="rotate(-90 100 100)"
                     fill="none"
                     strokeWidth={hover === i ? 30 : 25}
@@ -369,7 +362,9 @@ function Stock() {
                 onClick={() => show(p)}
               >
                 <b style={{ background: palette[i] }} />
-                {p.name}
+                <span className="name" title={p.name}>
+                  {p.name}
+                </span>
                 <strong>{num(Math.round((p.qty / total) * 1000) / 10)}%</strong>
               </button>
             ))}
@@ -383,8 +378,9 @@ function Stock() {
 }
 // Onboarding for a fresh business workspace; each step is checked from the ledger itself.
 function GettingStarted() {
-  const { db, rows, go, open, workspace } = useApp()
+  const { db, rows, go, open, workspace, stock } = useApp()
   const bought = rows.some((r) => r.type === 'Purchase')
+  const inStock = stock.some((p) => p.qty > 0)
   const steps = [
     {
       title: 'Set your business profile',
@@ -410,11 +406,11 @@ function GettingStarted() {
     },
     {
       title: 'Record your first sale',
-      text: 'Sell from a warehouse. CropLedger links each sale to its purchase batches (FIFO).',
+      text: 'Sell from a warehouse. CropLedger links each sale to its purchase batches, oldest stock first.',
       done: rows.some((r) => r.type === 'Sale'),
       label: 'Record sale',
       run: () => open('trade', { type: 'Sale' }),
-      disabled: !bought,
+      disabled: !inStock,
     },
   ]
   const done = steps.filter((s) => s.done).length
@@ -457,7 +453,7 @@ function GettingStarted() {
               <button
                 className={'btn' + (steps.findIndex((x) => !x.done) === i ? ' primary' : '')}
                 disabled={s.disabled}
-                title={s.disabled ? 'Record a purchase first' : undefined}
+                title={s.disabled ? 'Record a purchase first: there is no stock to sell' : undefined}
                 onClick={s.run}
               >
                 {s.label}
@@ -500,12 +496,12 @@ function Outstanding() {
           return (
             <button key={title} className="plain" onClick={() => open('alerts')}>
               <span>{title}</span>
-              <strong>{money(side.total)}</strong>
+              <strong>{whole(side.total)}</strong>
               <small>
                 {side.contacts.length} {who + (side.contacts.length === 1 ? '' : 's')} · {trades} trade
                 {trades === 1 ? '' : 's'}
               </small>
-              {overdue > 0 && <small className="late">Over 30 days: {money(overdue)}</small>}
+              {overdue > 0 && <small className="late">Over 30 days: {whole(overdue)}</small>}
             </button>
           )
         })}
@@ -525,7 +521,7 @@ function Outstanding() {
                   {displayDate(c.oldest, { day: 'numeric', month: 'short' })}
                 </small>
               </span>
-              <strong className={c.side === 'pay' ? 'pay' : ''}>{money(c.total)}</strong>
+              <strong className={c.side === 'pay' ? 'pay' : ''}>{whole(c.total)}</strong>
               <ChevronRight size={16} />
             </button>
           ))}
@@ -538,18 +534,27 @@ function Outstanding() {
     </article>
   )
 }
+// Products at or below their alert level, or with under 14 days of stock at the recent sales pace.
 function LowStock() {
-  const { stock, open, go } = useApp()
-  const low = stock
-    .filter((p) => p.qty <= p.threshold)
-    .sort((a, b) => a.qty / (a.threshold || 1) - b.qty / (b.threshold || 1))
+  const { stock, rows, open, go } = useApp()
+  const low = stockHealth(rows, stock)
+    .filter((h) => h.reorder)
+    .sort(
+      (a, b) =>
+        a.qty / (a.product.threshold || a.qty || 1) - b.qty / (b.product.threshold || b.qty || 1),
+    )
   return (
     <article className="card panel">
       <div className="cardHead">
         <h2>
           <PackageX size={19} />
           Low stock
-          {!!low.length && <span className="count">{low.length}</span>}
+          {!!low.length && (
+            <>
+              <span className="sr">: </span>
+              <span className="count">{low.length}</span>
+            </>
+          )}
         </h2>
         <button className="link" onClick={() => go('Warehouse')}>
           Warehouse <ArrowRight size={15} />
@@ -557,26 +562,38 @@ function LowStock() {
       </div>
       {low.length ? (
         <div className="rank">
-          {low.slice(0, 5).map((p) => (
+          {low.slice(0, 5).map(({ product: p, qty, daysCover }) => (
             <div key={p.id} className="stockRow">
               <button className="plain" onClick={() => open('stock', { item: p })}>
                 <span>
                   {p.name}
                   <small>
-                    {p.qty ? weight(p.qty) + ' left' : 'Out of stock'}
-                    {p.threshold ? ' · alert at ' + weight(p.threshold) : ''}
+                    {qty ? weight(qty) + ' left' : 'Out of stock'}
+                    {qty && daysCover !== null && daysCover < 14
+                      ? ' · about ' + daysCover + (daysCover === 1 ? ' day' : ' days') + ' of sales'
+                      : p.threshold
+                        ? ' · alert at ' + weight(p.threshold)
+                        : ''}
                   </small>
                 </span>
                 <span className="meter" aria-hidden="true">
                   <b
-                    className={p.qty ? '' : 'out'}
-                    style={{ width: Math.min(100, (p.qty / (p.threshold || 1)) * 100) + '%' }}
+                    className={qty ? '' : 'out'}
+                    style={{
+                      width:
+                        Math.min(
+                          100,
+                          p.threshold && qty <= p.threshold
+                            ? (qty / p.threshold) * 100
+                            : ((daysCover ?? 14) / 14) * 100,
+                        ) + '%',
+                    }}
                   />
                 </span>
               </button>
               <button
                 className="btn small"
-                aria-label={'Record purchase of ' + p.name}
+                aria-label={'Restock ' + p.name}
                 onClick={() => open('trade', { type: 'Purchase', product: p.id })}
               >
                 <Plus />
@@ -588,8 +605,152 @@ function LowStock() {
       ) : (
         <Empty Icon={CircleCheck}>
           {stock.length
-            ? 'All products are above their low stock alerts.'
+            ? 'Every product is above its alert level with at least 14 days of stock.'
             : 'Products appear here when stock falls to their alert level.'}
+        </Empty>
+      )}
+    </article>
+  )
+}
+// Today at a glance; opens the day book.
+function Today() {
+  const { rows, expenses = [], open } = useApp()
+  const b = daybook(rows, expenses, today())
+  const count = b.entries.length + b.payments.length + b.expenses.length
+  return (
+    <article className="card panel">
+      <div className="cardHead">
+        <h2>
+          <CalendarDays size={19} />
+          Today
+        </h2>
+        <button className="link" onClick={() => open('daybook', { date: today() })}>
+          Day book <ArrowRight size={15} />
+        </button>
+      </div>
+      <div className="tiles mini">
+        <div className="tile">
+          <span>Bought</span>
+          <strong>{weight(b.boughtQty)}</strong>
+        </div>
+        <div className="tile">
+          <span>Sold</span>
+          <strong>{weight(b.soldQty)}</strong>
+        </div>
+        <div className="tile">
+          <span>Cash in</span>
+          <strong>{whole(b.cashIn)}</strong>
+        </div>
+        <div className="tile">
+          <span>Cash out</span>
+          <strong>{whole(b.cashOut)}</strong>
+        </div>
+      </div>
+      <p className="panelFoot">
+        {count
+          ? count + (count === 1 ? ' entry' : ' entries') + ' today, including payments and expenses.'
+          : 'Nothing recorded today yet.'}
+      </p>
+    </article>
+  )
+}
+// Money received and paid out this month, by payment date.
+function Cash({ range }) {
+  const { rows, expenses = [], go } = useApp()
+  const t = profitAndLoss(rows, expenses, range.from, range.to)
+  const net = t.cashIn - t.cashOut
+  return (
+    <article className="card panel">
+      <div className="cardHead">
+        <h2>
+          <Banknote size={19} />
+          Cash this month
+        </h2>
+        <button className="link" onClick={() => go('Reports')}>
+          Reports <ArrowRight size={15} />
+        </button>
+      </div>
+      <div className="cashRows">
+        <div>
+          <span>Received from buyers</span>
+          <strong className="in">{whole(t.cashIn)}</strong>
+        </div>
+        <div>
+          <span>Paid out (suppliers, transport, expenses)</span>
+          <strong>{whole(t.cashOut)}</strong>
+        </div>
+        <div className="net">
+          <span>Net cash</span>
+          <strong className={net < 0 ? 'negative' : 'in'}>{whole(net)}</strong>
+        </div>
+      </div>
+      <p className="panelFoot">
+        Payments dated {displayDate(range.from, { day: 'numeric', month: 'short' })} to today. Unpaid
+        trades are not cash yet.
+      </p>
+    </article>
+  )
+}
+// Trades past their due date with money still owed.
+function Overdue() {
+  const { rows, open } = useApp()
+  const o = overdue(rows)
+  const list = [...o.receivable.rows, ...o.payable.rows]
+    .sort((a, b) => b.daysOverdue - a.daysOverdue)
+    .slice(0, 4)
+  const hasDue = rows.some((r) => r.dueDate)
+  return (
+    <article className="card panel">
+      <div className="cardHead">
+        <h2>
+          <AlarmClock size={19} />
+          Overdue
+          {!!list.length && (
+            <>
+              <span className="sr">: </span>
+              <span className="count">{o.receivable.rows.length + o.payable.rows.length}</span>
+            </>
+          )}
+        </h2>
+      </div>
+      <div className="owed">
+        <button className="plain" onClick={() => open('alerts')}>
+          <span>To collect</span>
+          <strong className={o.receivable.total ? 'negative' : ''}>{whole(o.receivable.total)}</strong>
+          <small>
+            {o.receivable.rows.length} sale{o.receivable.rows.length === 1 ? '' : 's'} past due
+          </small>
+        </button>
+        <button className="plain" onClick={() => open('alerts')}>
+          <span>To pay</span>
+          <strong className={o.payable.total ? 'pay' : ''}>{whole(o.payable.total)}</strong>
+          <small>
+            {o.payable.rows.length} purchase{o.payable.rows.length === 1 ? '' : 's'} past due
+          </small>
+        </button>
+      </div>
+      {list.length ? (
+        <div className="rank">
+          {list.map((r) => (
+            <button key={r.id} className="plain" onClick={() => open('detail', { row: r })}>
+              <span>
+                {r.person?.name}
+                <small>
+                  {r.type} {r.ref} · due {displayDate(r.dueDate, { day: 'numeric', month: 'short' })}
+                  {' · '}
+                  {r.daysOverdue} day{r.daysOverdue === 1 ? '' : 's'} late
+                </small>
+              </span>
+              <strong className={r.type === 'Purchase' ? 'pay' : ''}>{whole(r.due)}</strong>
+              <ChevronRight size={16} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <Empty Icon={CircleCheck}>
+          {hasDue
+            ? 'Nothing is past its due date.'
+            : 'Add a due date or payment terms to trades to track late payments here.'}
         </Empty>
       )}
     </article>
@@ -647,14 +808,14 @@ function TopThisMonth() {
                   {item.name}
                   <small>
                     {by === 'product'
-                      ? weight(g.qty) + ' sold · ' + money(g.profit) + ' profit'
+                      ? weight(g.qty) + ' sold · ' + whole(g.profit) + ' profit'
                       : g.count + (g.count === 1 ? ' sale · ' : ' sales · ') + weight(g.qty)}
                   </small>
                   <span className="meter" aria-hidden="true">
                     <b style={{ width: (g.value / max) * 100 + '%' }} />
                   </span>
                 </span>
-                <strong>{money(g.value)}</strong>
+                <strong>{whole(g.value)}</strong>
               </button>
             )
           })}
@@ -668,43 +829,66 @@ function TopThisMonth() {
   )
 }
 export default function Dashboard() {
-  const { rows, db, go } = useApp(),
-    data = series(rows, 'Last 12 months')
+  const { rows, db, go, expenses = [] } = useApp()
+  const data = series(rows, 'Last 12 months')
+  const range = monthToDate()
+  // A workspace without trades shows only the welcome, the checklist and recent transactions.
+  if (!rows.length)
+    return (
+      <>
+        <Hero />
+        <GettingStarted />
+        <article className="card">
+          <div className="cardHead">
+            <h2>Recent transactions</h2>
+          </div>
+          <Transactions short rows={rows} />
+        </article>
+      </>
+    )
+  const now = profitAndLoss(rows, expenses, range.from, range.to),
+    before = profitAndLoss(rows, expenses, range.lastFrom, range.lastTo)
+  // Twelve monthly values for each sparkline (the last one is this month so far).
+  const months = data.map((d) => d.key)
+  const net = months.map((m) => {
+    const t = profitAndLoss(rows, expenses, m + '-01', m + '-31')
+    return t.net
+  })
+  const metric = (title, field, Icon, color, extra) => (
+    <Metric
+      id={field}
+      title={title}
+      value={now[field]}
+      previous={before[field]}
+      basis={range.basis}
+      Icon={Icon}
+      color={color}
+      spark={field === 'net' ? net : data.map((d) => d[field === 'gross' ? 'profit' : field])}
+      {...extra}
+    />
+  )
   return (
     <>
-      <div className="hero">
-        <div>
-          <h1>
-            {rows.length ? 'Welcome back' : 'Welcome'}, {db.profile.name.trim().split(' ')[0]}
-          </h1>
-          <p>
-            <CalendarDays size={16} />
-            {displayDate(today(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-          </p>
-          <div className="actions">
-            <NewTrade type="Purchase" />
-            <NewTrade type="Sale" />
-          </div>
-        </div>
-      </div>
+      <Hero />
       <GettingStarted />
       <div className="metrics">
-        <Metric data={data} title="Stock on hand" field="stock" Icon={Warehouse} color="#11784c" />
-        <Metric
-          data={data}
-          title="Total purchases"
-          field="purchases"
-          Icon={ShoppingCart}
-          color="#d99010"
-        />
-        <Metric data={data} title="Total sales" field="sales" Icon={Wallet} color="#3b7de2" />
-        <Metric data={data} title="Gross profit" field="profit" Icon={TrendingUp} color="#9060cf" />
+        {metric('Sales this month', 'sales', Wallet, 'var(--chart-1)')}
+        {metric('Purchases this month', 'purchases', ShoppingCart, 'var(--chart-3)', { neutral: true })}
+        {metric('Gross profit this month', 'gross', TrendingUp, 'var(--chart-6)')}
+        {metric('Net profit this month', 'net', Scale, 'var(--chart-5)')}
       </div>
+      <p className="basis">
+        Month to date ({displayDate(range.from, { day: 'numeric', month: 'short' })} to today) compared
+        with the same days of last month. Net profit is gross profit less stock losses and expenses.
+      </p>
       <div className="charts">
         <TradingChart />
         <Stock />
       </div>
       <div className="panels">
+        <Today />
+        <Cash range={range} />
+        <Overdue />
         <Outstanding />
         <LowStock />
         <TopThisMonth />
@@ -719,5 +903,32 @@ export default function Dashboard() {
         <Transactions short rows={rows} />
       </article>
     </>
+  )
+}
+function Hero() {
+  const { rows, db, stock } = useApp()
+  // Same rule as the checklist: a sale needs stock on hand.
+  const empty = !stock.some((p) => p.qty > 0)
+  return (
+    <div className="hero">
+      <div>
+        <h1>
+          {rows.length ? 'Welcome back' : 'Welcome'}, {db.profile.name.trim().split(' ')[0]}
+        </h1>
+        <p>
+          <CalendarDays size={16} />
+          {displayDate(today(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+        </p>
+        <div className="actions">
+          <NewTrade type="Purchase" />
+          <NewTrade
+            type="Sale"
+            disabled={empty}
+            title={empty ? 'Record a purchase first: there is no stock to sell' : undefined}
+          />
+        </div>
+        {empty && <small className="heroHint">Record a purchase first: there is no stock to sell yet.</small>}
+      </div>
+    </div>
   )
 }

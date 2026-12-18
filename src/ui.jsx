@@ -20,6 +20,11 @@ import {
   Download,
   PackageOpen,
   ChevronLeft,
+  ArrowUpDown,
+  ChevronsLeft,
+  ChevronsRight,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react'
 import { displayDate, num, money, today } from './ledger'
 export const Context = createContext(null)
@@ -65,30 +70,6 @@ export function Export({ name, rows }) {
     </button>
   )
 }
-export const tradeExport = (rows) =>
-  rows.map((r) => ({
-    ID: r.ref,
-    Date: r.date,
-    Type: r.type,
-    Product: r.item.name,
-    Warehouse: r.location.name,
-    Destination: r.destination?.name,
-    Partner: r.person?.name,
-    Quantity: r.units / 1000,
-    Unit: r.unit,
-    'Weight (kg)': r.qty / 1000,
-    'Price (NGN)': r.rate / 100,
-    'Total (NGN)': r.value / 100,
-    'Transport (NGN)': r.fee / 100,
-    'Paid (NGN)': r.paid / 100,
-    'Due (NGN)': r.due / 100,
-    'FIFO cost (NGN)': r.cost / 100,
-    'Gross profit (NGN)': r.profit / 100,
-    Sources: r.sources
-      .map((l) => l.source.ref + ' ' + l.source.person.name + ' ' + weight(l.qty))
-      .join(' / '),
-    Notes: r.note,
-  }))
 export function Select({ options, placeholder, ...rest }) {
   return (
     <span className="select">
@@ -128,7 +109,8 @@ const guarded = (el) =>
 // Initial focus: [data-autofocus], else the first form field (fine pointers only), else the dialog.
 const firstField =
   'form :is(input:not([type=hidden]):not([hidden]):not([type=file]), select, textarea):not(:disabled)'
-export function Modal({ title, children, wide = false }) {
+// size: "wide" (645 px) via wide, or size="large" (960 px) for dialogs with wide tables.
+export function Modal({ title, children, wide = false, size }) {
   const app = useApp()
   const { close, error, version, busy, reload } = app
   const ref = useRef(),
@@ -234,7 +216,7 @@ export function Modal({ title, children, wide = false }) {
   return (
     <dialog
       aria-labelledby={titleId}
-      className={wide ? 'wide' : ''}
+      className={size === 'large' ? 'large' : wide ? 'wide' : ''}
       ref={ref}
       onInput={track}
       onChange={track}
@@ -292,7 +274,7 @@ export function Modal({ title, children, wide = false }) {
                   if (await reload()) close()
                 }}
               >
-                Reload latest records
+                Reload latest records (your unsaved entry will be lost)
               </button>
             )}
           </div>
@@ -317,11 +299,14 @@ export function Submit({ label, children }) {
     </div>
   )
 }
-export function NewTrade({ type, ...opts }) {
+// The page's main action is primary: purchases by default, or pass primary (e.g. on the Sales page).
+export function NewTrade({ type, primary = type === 'Purchase', disabled, title, ...opts }) {
   const { open } = useApp()
   return (
     <button
-      className={'btn ' + (type === 'Purchase' ? 'primary' : '')}
+      className={'btn' + (primary ? ' primary' : '')}
+      disabled={disabled}
+      title={title}
       onClick={() => open('trade', { type, ...opts })}
     >
       <Plus />
@@ -356,10 +341,34 @@ export function Kind({ type }) {
     </span>
   )
 }
+// Sortable by date or amount (header buttons); otherwise rows keep the order they were given in.
+const sorters = {
+  date: (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0),
+  amount: (a, b) => a.value - b.value,
+}
+function SortHeader({ k, label, sort, setSort, className }) {
+  const on = sort?.key === k
+  const Icon = !on ? ArrowUpDown : sort.dir > 0 ? ArrowUp : ArrowDown
+  return (
+    <th className={className} aria-sort={on ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined}>
+      <button
+        className="sort"
+        onClick={() => setSort(on && sort.dir < 0 ? { key: k, dir: 1 } : on ? null : { key: k, dir: -1 })}
+        aria-label={'Sort by ' + label.toLowerCase()}
+      >
+        {label}
+        <Icon />
+      </button>
+    </th>
+  )
+}
 export function Transactions({ rows, short = false }) {
   const { open } = useApp()
-  const [p, set] = useState(0)
-  const page = Math.min(p, Math.max(0, Math.ceil(rows.length / 12) - 1))
+  const [p, set] = useState(0),
+    [sort, setSort] = useState(null),
+    [size, setSize] = useState(12)
+  const pages = Math.max(1, Math.ceil(rows.length / size))
+  const page = Math.min(p, pages - 1)
   if (!rows.length)
     return (
       <Empty
@@ -375,6 +384,12 @@ export function Transactions({ rows, short = false }) {
         {short ? 'Record a purchase to start tracking stock.' : 'No transactions found'}
       </Empty>
     )
+  const sorted =
+    sort && !short ? [...rows].sort((a, b) => sorters[sort.key](a, b) * sort.dir || 0) : rows
+  const changeSort = (s) => {
+    setSort(s)
+    set(0)
+  }
   return (
     <>
       <div className="scroll">
@@ -384,9 +399,17 @@ export function Transactions({ rows, short = false }) {
               <th>Type</th>
               <th>Product</th>
               <th>Supplier / Buyer</th>
-              <th>Quantity</th>
-              <th>Amount</th>
-              <th>Date</th>
+              <th className="num">Quantity</th>
+              {short ? (
+                <th className="num">Amount</th>
+              ) : (
+                <SortHeader k="amount" label="Amount" className="num" sort={sort} setSort={changeSort} />
+              )}
+              {short ? (
+                <th>Date</th>
+              ) : (
+                <SortHeader k="date" label="Date" sort={sort} setSort={changeSort} />
+              )}
               <th>Status</th>
               <th>
                 <span className="sr">Open</span>
@@ -394,42 +417,63 @@ export function Transactions({ rows, short = false }) {
             </tr>
           </thead>
           <tbody>
-            {(short ? rows.slice(0, 5) : rows.slice(page * 12, page * 12 + 12)).map((r) => {
+            {(short ? sorted.slice(0, 5) : sorted.slice(page * size, page * size + size)).map((r) => {
               // Transfers have no partner: show the route, from → to.
               const party =
                 r.person?.name ||
                 (r.destination ? r.location.name + ' → ' + r.destination.name : r.location.name)
               const status = r.value ? r.status : 'Recorded'
+              const badges = (
+                <>
+                  <Status status={status} />
+                  {r.overdue && (
+                    <span
+                      className="badge Overdue"
+                      title={'Due ' + displayDate(r.dueDate) + ', ' + r.daysOverdue + ' days ago'}
+                    >
+                      Overdue
+                    </span>
+                  )}
+                </>
+              )
               return (
                 <tr key={r.id} onClick={() => open('detail', { row: r })}>
                   <td className="tType">
                     <button
                       className="plain"
-                      aria-label={'Open ' + r.type.toLowerCase() + ' ' + r.ref + ', ' + r.item.name}
+                      aria-label={
+                        'Open ' +
+                        r.type.toLowerCase() +
+                        ' ' +
+                        r.ref +
+                        ', ' +
+                        r.item.name +
+                        (r.overdue ? ', overdue' : '')
+                      }
                     >
                       <Kind type={r.type} />
                     </button>
                   </td>
                   <td className="tProduct">
-                    <strong>{r.item.name}</strong>
+                    <strong title={r.item.name}>{r.item.name}</strong>
                     <small className="mOnly">
                       {r.type} · {party}
                       <br />
                       {quantity(r)} · {displayDate(r.date)}
                     </small>
                   </td>
-                  <td className="mHide">{party}</td>
-                  <td className="mHide">{quantity(r)}</td>
-                  <td className="tAmount">
-                    <strong>{r.value ? money(r.value) : '—'}</strong>
-                    <span className="mOnly">
-                      <Status status={status} />
+                  <td className="mHide">
+                    <span className="clamp" title={party}>
+                      {party}
                     </span>
                   </td>
-                  <td className="mHide">{displayDate(r.date)}</td>
-                  <td className="mHide">
-                    <Status status={status} />
+                  <td className="mHide num">{quantity(r)}</td>
+                  <td className="tAmount num">
+                    <strong>{r.value ? money(r.value) : <span className="nil">—</span>}</strong>
+                    <span className="mOnly">{badges}</span>
                   </td>
+                  <td className="mHide nowrap">{displayDate(r.date)}</td>
+                  <td className="mHide">{badges}</td>
                   <td className="mHide">
                     <ChevronRight size={16} />
                   </td>
@@ -441,23 +485,57 @@ export function Transactions({ rows, short = false }) {
       </div>
       {!short && rows.length > 12 && (
         <div className="pagination">
-          {page * 12 + 1}–{Math.min(rows.length, (page + 1) * 12)} of {rows.length}
-          <button className="icon" aria-label="Previous" disabled={!page} onClick={() => set(page - 1)}>
-            <ChevronLeft />
+          <span className="pageInfo">
+            {page * size + 1}–{Math.min(rows.length, (page + 1) * size)} of {rows.length}
+          </span>
+          <label className="pageSize">
+            <span>Rows</span>
+            <Select
+              options={['12', '25', '50', '100']}
+              value={String(size)}
+              aria-label="Rows per page"
+              onChange={(e) => {
+                setSize(Number(e.target.value))
+                set(0)
+              }}
+            />
+          </label>
+          <button className="icon" aria-label="First page" disabled={!page} onClick={() => set(0)}>
+            <ChevronsLeft />
           </button>
           <button
-            aria-label="Next"
             className="icon"
-            disabled={page * 12 + 12 >= rows.length}
+            aria-label="Previous page"
+            disabled={!page}
+            onClick={() => set(page - 1)}
+          >
+            <ChevronLeft />
+          </button>
+          <span className="pageNo" aria-live="polite">
+            Page {page + 1} of {pages}
+          </span>
+          <button
+            aria-label="Next page"
+            className="icon"
+            disabled={page >= pages - 1}
             onClick={() => set(page + 1)}
           >
             <ChevronRight />
+          </button>
+          <button
+            aria-label="Last page"
+            className="icon"
+            disabled={page >= pages - 1}
+            onClick={() => set(pages - 1)}
+          >
+            <ChevronsRight />
           </button>
         </div>
       )}
     </>
   )
 }
+
 export function Summary({ items }) {
   return (
     <div className="summary">

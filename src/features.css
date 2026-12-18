@@ -2,8 +2,8 @@
 .hint,
 .sub {
   color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 450;
+  font-size: var(--t-sm);
+  font-weight: 400;
 }
 .sub {
   display: block;
@@ -14,8 +14,8 @@ label .hint {
   margin-top: -2px;
 }
 .note.warn {
-  background: #fff4de;
-  color: #8a5300;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .note .pair {
   gap: 6px 14px;
@@ -24,7 +24,7 @@ label .hint {
   color: inherit;
 }
 .note .link {
-  font-size: 13px;
+  font-size: var(--t-sm);
 }
 .preview {
   display: flex;
@@ -32,24 +32,20 @@ label .hint {
   justify-content: space-between;
   gap: 6px 18px;
   padding: 11px 13px;
-  border: 1px dashed #cfe0d5;
+  border: 1px dashed var(--brand-border);
   border-radius: 9px;
-  font-size: 13px;
-  color: #3f5047;
+  font-size: var(--t-sm);
+  color: var(--text-2);
 }
 .preview b {
-  font-weight: 650;
-  color: #19281f;
+  font-weight: 600;
+  color: var(--text);
 }
 .preview b.red {
-  color: #cc5741;
-}
-th.num,
-td.num {
-  text-align: right;
+  color: var(--danger);
 }
 .totalRow td {
-  background: #f8faf8;
+  background: var(--surface-2);
   font-weight: 600;
 }
 .statement td {
@@ -88,13 +84,13 @@ td.num {
 }
 .allocation .line > span {
   color: inherit;
-  font-weight: 550;
+  font-weight: 600;
 }
 .aging > .toolbar {
   margin-bottom: 12px;
 }
 .aging h2 {
-  font-size: 18px;
+  font-size: var(--t-lg);
   margin: 0;
 }
 .agingGrid {
@@ -109,9 +105,12 @@ td.num {
 .agingGrid .cardHead {
   justify-content: space-between;
 }
+/* Buckets reflow (4, 3 or 2 across) instead of breaking amounts; 1 px gaps draw the dividers. */
 .buckets {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 1px;
+  background: var(--border);
   border-block: 1px solid var(--edge);
 }
 .buckets > div {
@@ -121,19 +120,19 @@ td.num {
   gap: 4px;
   min-width: 0;
 }
-.buckets > div + div {
-  border-left: 1px solid var(--edge);
+.buckets > div {
+  background: var(--surface);
 }
 .buckets span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--t-sm);
 }
 .buckets strong {
-  font-size: 14px;
+  font-size: var(--t-md);
   overflow-wrap: anywhere;
 }
 .buckets .late strong {
-  color: #b84630;
+  color: var(--danger);
 }
 .agingList {
   padding: 0 16px 6px;
@@ -180,15 +179,6 @@ td.num {
   }
 }
 @media (max-width: 560px) {
-  .buckets {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .buckets > div:nth-child(3) {
-    border-left: 0;
-  }
-  .buckets > div:nth-child(n + 3) {
-    border-top: 1px solid var(--edge);
-  }
   .statement .sub {
     max-width: 170px;
   }
@@ -224,7 +214,7 @@ td.num {
     display: block;
     margin-top: 3px;
     font-weight: 600;
-    color: #213027;
+    color: var(--text);
   }
 }
 @media print {
@@ -245,7 +235,7 @@ td.num {
   }
   .statement th,
   .statement td {
-    font-size: 11px !important;
+    font-size: var(--t-xs) !important;
     padding: 6px 8px !important;
   }
   .statement .summary {

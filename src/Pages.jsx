@@ -2,6 +2,7 @@
 export { History } from './pages/History'
 export { Inventory } from './pages/Inventory'
 export { Directory, Edit, Item } from './pages/Directory'
-export { Reports } from './pages/Reports'
+export { Reports, Daybook } from './pages/Reports'
 export { Settings } from './pages/Settings'
+export { Expenses, Expense } from './pages/Expenses'
 export { Statement, ContactPayment } from './Features'

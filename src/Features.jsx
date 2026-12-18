@@ -1,23 +1,47 @@
-// Contact statements, bulk payments, aging, price insights and version history (agent F).
+// Contact statements, bulk payments, ageing, price insights and version history, plus small helpers
+// shared by the trade form and the Directory and History pages.
 import React, { useEffect, useRef, useState } from 'react'
 import { Printer, HandCoins, History as Clock, RotateCcw, ArrowRight } from 'lucide-react'
 import { ChevronRight } from 'lucide-react'
-import { today, id, displayDate, sum, money } from './ledger'
+import { today, id, displayDate, sum, money, day } from './ledger'
 import { aging, statement, priceStats, allocatePayment } from './insights'
-import { Modal, useApp, Summary, Empty, Kind, weight, quantity } from './ui'
+import { Modal, useApp, Summary, Empty, Kind, Select, Export, weight, quantity } from './ui'
 import './features.css'
 
+// Naira text (as typed) to integer kobo.
 export const toKobo = (n) => Math.round(Number(n) * 100)
-// Per-kg prices are kobo per kg; show a dash when there is no data.
-export const perKg = (k) => (k ? money(k) + '/kg' : '—')
-const contactOf = (db, item) => db.contacts.find((c) => c.id === item?.id) || item
+// Number fields: scrolling over them must not change the value.
+export const stopWheel = (e) => e.currentTarget.blur()
 // "1 transaction", "3 transactions".
 export const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+// Names compare without case or surrounding spaces, as validate() does.
+export const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase()
+// True when another record in list already uses name (contacts: only the same role clashes).
+export const nameTaken = (list, name, { except, role } = {}) =>
+  list.some((i) => i.id !== except && (!role || i.role === role) && same(i.name, name))
+// The message shown for a clash; validate() can only say "This name is already in use."
+export const takenMessage = (what, name) =>
+  `A ${what} named “${String(name).trim()}” already exists. Select it from the list or use another name.`
+// Options for a select, sorted by name.
+export const byName = (list) =>
+  [...list].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
+// Per-kg prices (kobo per kg) as text; a dash when there is no data.
+export const perKgText = (k) => (k ? money(k) + '/kg' : '—')
+const contactOf = (db, item) => db.contacts.find((c) => c.id === item?.id) || item
 // Where a trade happened; transfers read "From → To".
 export const route = (r) => r.location.name + (r.destination ? ' → ' + r.destination.name : '')
+// Overdue marker for a row (row.overdue comes from calculate(); older builds lack it).
+export function Overdue({ row }) {
+  if (!row?.overdue) return null
+  return (
+    <span className="badge Overdue" title={'Due ' + displayDate(row.dueDate)}>
+      Overdue
+    </span>
+  )
+}
 
 // CSV rows for trades. Fields that do not apply stay blank rather than 0: transfers and losses have
-// no price, total, transport or payments; purchases have no FIFO cost; only sales have gross profit.
+// no price, total, transport or payments; purchases have no cost of goods; only sales have profit.
 export const exportTrades = (rows) =>
   rows.map((r) => {
     const trade = r.type === 'Purchase' || r.type === 'Sale'
@@ -29,18 +53,21 @@ export const exportTrades = (rows) =>
       Product: r.item.name,
       Warehouse: r.location.name,
       Destination: r.destination?.name || '',
-      Partner: r.person?.name || '',
+      'Supplier / Buyer': r.person?.name || '',
       Quantity: r.units / 1000,
       Unit: r.unit,
+      'Bag weight (kg)': r.unit === 'bags' ? r.bag : '',
       'Weight (kg)': r.qty / 1000,
       'Price (NGN)': naira(r.rate),
       'Total (NGN)': naira(r.value),
       'Transport (NGN)': naira(r.fee),
       'Paid (NGN)': naira(r.paid),
-      'Due (NGN)': naira(r.due),
-      'FIFO cost (NGN)': naira(r.cost, r.type !== 'Purchase'),
+      'Owed (NGN)': naira(r.due),
+      'Due date': (trade && r.dueDate) || '',
+      Overdue: r.overdue ? 'Yes' : '',
+      'Cost of goods (NGN)': naira(r.cost, r.type !== 'Purchase'),
       'Gross profit (NGN)': naira(r.profit, r.type === 'Sale'),
-      Sources: r.sources
+      'Taken from': r.sources
         .map((l) => l.source.ref + ' ' + (l.source.person?.name || '') + ' ' + weight(l.qty))
         .join(' / '),
       Notes: r.note,
@@ -66,7 +93,7 @@ function useMore(rows, size = 12) {
 export function Outstanding({ rows }) {
   const { open } = useApp()
   const [shown, toggle] = useMore(rows)
-  if (!rows.length) return <Empty>Nothing outstanding from this period</Empty>
+  if (!rows.length) return <Empty>Nothing owed from this period</Empty>
   return (
     <>
       <div className="scroll">
@@ -74,11 +101,11 @@ export function Outstanding({ rows }) {
           <thead>
             <tr>
               <th>Transaction</th>
-              <th>Partner</th>
+              <th>Supplier / Buyer</th>
               <th className="mHideCol">Date</th>
               <th className="num mHideCol">Total</th>
               <th className="num mHideCol">Paid</th>
-              <th className="num">Outstanding</th>
+              <th className="num">Owed</th>
               <th>
                 <span className="sr">Open</span>
               </th>
@@ -90,10 +117,11 @@ export function Outstanding({ rows }) {
                 <td>
                   <button
                     className="plain"
-                    aria-label={`Open ${r.type.toLowerCase()} ${r.ref}, ${money(r.due)} outstanding`}
+                    aria-label={`Open ${r.type.toLowerCase()} ${r.ref}, ${money(r.due)} owed${r.overdue ? ', overdue' : ''}`}
                   >
                     <strong>{r.ref}</strong>
-                  </button>
+                  </button>{' '}
+                  <Overdue row={r} />
                   <small className="sub">
                     {r.type} · {r.item.name}
                     <span className="mOnlyInline"> · {displayDate(r.date)}</span>
@@ -196,31 +224,101 @@ export function savedAt(iso) {
   return displayDate(wat(at)) + ', ' + time
 }
 
+// Letterhead for printed documents: logo, business name and contact details.
+export function Letterhead({ profile, title, children }) {
+  return (
+    <div className="docHead">
+      <img src="/mark.svg" width="40" height="40" alt="" />
+      <div>
+        <strong>{profile.business}</strong>
+        <small>{[profile.address, profile.phone].filter(Boolean).join(' · ')}</small>
+      </div>
+      <div className="docTitle">
+        <b>{title}</b>
+        {children}
+      </div>
+    </div>
+  )
+}
+// Payment details from Settings (profile.bank), printed on receipts and statements.
+export function BankDetails({ profile }) {
+  if (!profile?.bank?.trim()) return null
+  return (
+    <div className="bankDetails">
+      <b>Payment details</b>
+      <span>{profile.bank}</span>
+    </div>
+  )
+}
+
+// Statement periods as [from, to]; an empty start means since the first record.
+const statementPeriods = ['All time', 'This year', 'Last 90 days', 'This month']
+function statementPeriod(name) {
+  const now = today()
+  return {
+    'All time': ['', now],
+    'This year': [now.slice(0, 4) + '-01-01', now],
+    'Last 90 days': [day(now, -89), now],
+    'This month': [now.slice(0, 7) + '-01', now],
+  }[name]
+}
+
 export function Statement({ item }) {
   const { db, rows, open } = useApp()
   const contact = contactOf(db, item)
+  const [period, setPeriod] = useState('All time')
+  const [from, to] = statementPeriod(period)
   const s = statement(rows, contact.id)
   const buyer = contact.role === 'Buyer'
+  const byRef = new Map(rows.map((r) => [r.ref, r]))
+  // Lines before the period collapse into an opening balance.
+  const before = from ? s.lines.filter((l) => l.date < from) : []
+  const opening = before.length ? before[before.length - 1].balance : 0
+  const lines = s.lines.filter((l) => (!from || l.date >= from) && l.date <= to)
+  const trades = sum(lines, (l) => l.debit),
+    payments = sum(lines, (l) => l.credit),
+    closing = opening + trades - payments
+  const overdue = sum(
+    rows.filter((r) => r.contact === contact.id && r.overdue),
+    (r) => r.due,
+  )
   return (
     <Modal title={'Statement · ' + contact.name} wide>
       <div className="statement">
         <div className="receipt">
-          <h2>{db.profile.business}</h2>
-          {db.profile.address} {db.profile.phone}
+          <Letterhead profile={db.profile} title="Account statement">
+            <small>
+              {from ? displayDate(from) + ' – ' : 'Up to '}
+              {displayDate(to)}
+            </small>
+          </Letterhead>
         </div>
         <div className="pair">
           <span>{[contact.role, contact.phone, contact.address].filter(Boolean).join(' · ')}</span>
           <span>As of {displayDate(today())}</span>
         </div>
         <h1>{contact.name}</h1>
+        <div className="filters noPrint">
+          <label>
+            Period
+            <Select
+              aria-label="Statement period"
+              value={period}
+              options={statementPeriods}
+              onChange={(e) => setPeriod(e.target.value)}
+            />
+          </label>
+        </div>
         <Summary
           items={[
-            [buyer ? 'Total sales' : 'Total purchases', money(s.totalTrades)],
-            ['Total paid', money(s.totalPayments)],
-            [buyer ? 'Balance to collect' : 'Balance to pay', money(s.balance)],
+            ...(from ? [['Opening balance', money(opening)]] : []),
+            [buyer ? 'Sales' : 'Purchases', money(trades)],
+            ['Paid', money(payments)],
+            [buyer ? 'Owes you' : 'You owe', money(closing)],
+            ...(overdue ? [['Overdue now', money(overdue)]] : []),
           ]}
         />
-        {s.lines.length ? (
+        {lines.length || from ? (
           <div className="scroll">
             <table>
               <thead>
@@ -233,33 +331,55 @@ export function Statement({ item }) {
                 </tr>
               </thead>
               <tbody>
-                {s.lines.map((l, i) => (
-                  <tr key={i}>
-                    <td>{displayDate(l.date)}</td>
+                {from && (
+                  <tr>
+                    <td>{displayDate(from)}</td>
                     <td>
-                      <strong>{l.kind === 'Payment' ? 'Payment' : l.ref}</strong>
-                      <small className="sub">{l.description}</small>
-                      <span className="stmtAmt">
-                        {l.debit ? '+ ' + money(l.debit) : '− ' + money(l.credit)}
-                      </span>
+                      <strong>Opening balance</strong>
                     </td>
-                    <td className="num mHideCol">{l.debit ? money(l.debit) : ''}</td>
-                    <td className="num mHideCol">{l.credit ? money(l.credit) : ''}</td>
+                    <td className="mHideCol" />
+                    <td className="mHideCol" />
                     <td className="num">
-                      <strong>{money(l.balance)}</strong>
+                      <strong>{money(opening)}</strong>
                     </td>
                   </tr>
-                ))}
+                )}
+                {lines.map((l, i) => {
+                  const row = l.kind === 'Payment' ? null : byRef.get(l.ref)
+                  return (
+                    <tr key={i}>
+                      <td>{displayDate(l.date)}</td>
+                      <td>
+                        <strong>{l.kind === 'Payment' ? 'Payment · ' + l.ref : l.ref}</strong>{' '}
+                        <Overdue row={row} />
+                        {l.kind !== 'Payment' && (
+                          <small className="sub">
+                            {l.description}
+                            {row?.dueDate && row.due > 0 ? ' · due ' + displayDate(row.dueDate) : ''}
+                          </small>
+                        )}
+                        <span className="stmtAmt">
+                          {l.debit ? '+ ' + money(l.debit) : '− ' + money(l.credit)}
+                        </span>
+                      </td>
+                      <td className="num mHideCol">{l.debit ? money(l.debit) : ''}</td>
+                      <td className="num mHideCol">{l.credit ? money(l.credit) : ''}</td>
+                      <td className="num">
+                        <strong>{money(l.balance)}</strong>
+                      </td>
+                    </tr>
+                  )
+                })}
                 <tr className="totalRow">
                   <td colSpan={2}>Totals</td>
                   <td className="num mHideCol">
-                    <strong>{money(s.totalTrades)}</strong>
+                    <strong>{money(trades)}</strong>
                   </td>
                   <td className="num mHideCol">
-                    <strong>{money(s.totalPayments)}</strong>
+                    <strong>{money(payments)}</strong>
                   </td>
                   <td className="num">
-                    <strong>{money(s.balance)}</strong>
+                    <strong>{money(closing)}</strong>
                   </td>
                 </tr>
               </tbody>
@@ -268,8 +388,25 @@ export function Statement({ item }) {
         ) : (
           <Empty>No trades with {contact.name} yet</Empty>
         )}
+        <BankDetails profile={db.profile} />
       </div>
       <div className="actions end">
+        <Export
+          name={'Statement-' + contact.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}
+          rows={[
+            ...(from
+              ? [{ Date: from, Reference: '', Details: 'Opening balance', [buyer ? 'Sale (NGN)' : 'Purchase (NGN)']: '', 'Payment (NGN)': '', 'Balance (NGN)': opening / 100 }]
+              : []),
+            ...lines.map((l) => ({
+              Date: l.date,
+              Reference: l.ref,
+              Details: l.kind === 'Payment' ? 'Payment' : l.description,
+              [buyer ? 'Sale (NGN)' : 'Purchase (NGN)']: l.debit ? l.debit / 100 : '',
+              'Payment (NGN)': l.credit ? l.credit / 100 : '',
+              'Balance (NGN)': l.balance / 100,
+            })),
+          ]}
+        />
         {s.balance > 0 && (
           <button className="btn" onClick={() => open('contactPayment', { item: contact })}>
             <HandCoins />
@@ -291,16 +428,16 @@ export function ContactPayment({ item }) {
   const buyer = contact.role === 'Buyer'
   const [amount, setAmount] = useState(''),
     [date, setDate] = useState(today())
+  const dated = /^\d{4}-\d\d-\d\d$/.test(date)
   const openTrades = rows.filter((r) => r.contact === contact.id && r.due > 0)
   const outstanding = sum(openTrades, (r) => r.due)
-  const payable = sum(
-    openTrades.filter((r) => r.date <= date),
-    (r) => r.due,
-  )
-  const later = openTrades.length - openTrades.filter((r) => r.date <= date).length
+  const eligible = dated ? openTrades.filter((r) => r.date <= date) : []
+  const payable = sum(eligible, (r) => r.due)
+  // Only meaningful with a date: a blank date would "exclude" every trade.
+  const later = dated ? openTrades.length - eligible.length : 0
   let plan = [],
     problem = ''
-  if (amount !== '' && date)
+  if (amount !== '' && dated)
     try {
       plan = allocatePayment(rows, contact.id, toKobo(amount), date)
     } catch (e) {
@@ -328,7 +465,7 @@ export function ContactPayment({ item }) {
     <Modal title={(buyer ? 'Receive payment' : 'Record payment') + ' · ' + contact.name}>
       <Summary
         items={[
-          ['Outstanding', money(outstanding)],
+          [buyer ? 'Owes you' : 'You owe', money(outstanding)],
           ['Open trades', openTrades.length],
         ]}
       />
@@ -342,19 +479,21 @@ export function ContactPayment({ item }) {
                 inputMode="decimal"
                 min=".01"
                 step=".01"
-                max={payable / 100}
+                max={payable / 100 || undefined}
                 required
                 autoFocus
                 value={amount}
-                onWheel={(e) => e.currentTarget.blur()}
+                onWheel={stopWheel}
                 onChange={(e) => setAmount(e.target.value)}
               />
+              {toKobo(amount) > 0 && <small className="hint">{money(toKobo(amount))}</small>}
             </label>
             <label>
               Date
               <input
                 type="date"
                 required
+                min="1900-01-01"
                 max={today()}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
@@ -363,27 +502,30 @@ export function ContactPayment({ item }) {
           </div>
           <div className="pair">
             <span className="hint">
-              Applied to the oldest open trades first.
-              {later ? ` ${later} trade${later > 1 ? 's' : ''} dated after this payment excluded.` : ''}
+              {dated
+                ? 'The oldest trades are paid first.'
+                : 'Enter the payment date to see which trades it can pay.'}
+              {later ? ` ${plural(later, 'trade')} dated after this payment cannot take it.` : ''}
             </span>
             {payable > 0 && (
               <button type="button" className="link" onClick={() => setAmount(String(payable / 100))}>
-                Pay all {money(payable)}
+                {buyer ? 'Receive all ' : 'Pay all '}
+                {money(payable)}
               </button>
             )}
           </div>
           {plan.length > 0 && (
             <div className="allocation">
-              <h3>Allocation preview</h3>
+              <h3>How this payment will be shared</h3>
               {plan.map((p) => {
                 const r = byId.get(p.entry)
                 return (
                   <div key={p.entry} className="pair line">
                     <span>
-                      {r.ref} · {r.item.name}
+                      {r.ref} · {r.item.name} <Overdue row={r} />
                       <small className="sub">
-                        {displayDate(r.date)} · due {money(r.due)}
-                        {p.amount < r.due ? ' · ' + money(r.due - p.amount) + ' left' : ' · settled'}
+                        {displayDate(r.date)} · owed {money(r.due)}
+                        {p.amount < r.due ? ' · ' + money(r.due - p.amount) + ' still owed' : ' · settled'}
                       </small>
                     </span>
                     <b>{money(p.amount)}</b>
@@ -403,7 +545,7 @@ export function ContactPayment({ item }) {
           </div>
         </form>
       ) : (
-        <Empty>Nothing outstanding with {contact.name}</Empty>
+        <Empty>Nothing owed with {contact.name}</Empty>
       )}
     </Modal>
   )
@@ -460,13 +602,13 @@ export function Aging() {
     <section className="aging">
       <div className="toolbar">
         <div>
-          <h2>Aging of balances</h2>
-          <p>Unpaid amounts by days since the trade date, as of today</p>
+          <h2>Ageing of debts</h2>
+          <p>Amounts still owed, by days since the trade date, as of today</p>
         </div>
       </div>
       <div className="agingGrid">
-        <AgingCard title="To collect from buyers" data={a.receivable} empty="No buyer owes you" />
-        <AgingCard title="To pay suppliers" data={a.payable} empty="You owe no supplier" />
+        <AgingCard title="Buyers owe you" data={a.receivable} empty="No buyer owes you" />
+        <AgingCard title="You owe suppliers" data={a.payable} empty="You owe no supplier" />
       </div>
     </section>
   )
@@ -503,15 +645,15 @@ export function PriceTable({ from, to }) {
                   <td>
                     <strong>{p.name}</strong>
                   </td>
-                  <td className="num">{s.boughtQty ? (s.boughtQty / 1000).toLocaleString('en-NG') + ' kg' : '—'}</td>
-                  <td className="num">{perKg(s.avgBuy)}</td>
-                  <td className="num">{s.soldQty ? (s.soldQty / 1000).toLocaleString('en-NG') + ' kg' : '—'}</td>
-                  <td className="num">{perKg(s.avgSell)}</td>
+                  <td className="num">{s.boughtQty ? weight(s.boughtQty) : '—'}</td>
+                  <td className="num">{perKgText(s.avgBuy)}</td>
+                  <td className="num">{s.soldQty ? weight(s.soldQty) : '—'}</td>
+                  <td className="num">{perKgText(s.avgSell)}</td>
                   <td className={'num' + (s.margin < 0 ? ' red' : '')}>
-                    {s.avgBuy && s.avgSell ? <strong>{perKg(s.margin)}</strong> : '—'}
+                    <Margin s={s} />
                   </td>
-                  <td className="num">{perKg(s.lastBuy)}</td>
-                  <td className="num">{perKg(s.lastSell)}</td>
+                  <td className="num">{perKgText(s.lastBuy)}</td>
+                  <td className="num">{perKgText(s.lastSell)}</td>
                 </tr>
               ))}
             </tbody>
@@ -522,10 +664,15 @@ export function PriceTable({ from, to }) {
       )}
       <p className="padded hint">
         Averages are weighted by weight and exclude transport. Margin compares the average sale and
-        purchase prices in the period, not FIFO batch costs.
+        purchase prices in the period, not the cost of the actual stock sold.
       </p>
     </article>
   )
+}
+// Margin per kg when both averages exist; a zero margin is shown as ₦0/kg, not as missing data.
+function Margin({ s }) {
+  if (!s.avgBuy || !s.avgSell) return '—'
+  return <strong>{money(s.margin)}/kg</strong>
 }
 
 export function ProductPrices({ item }) {
@@ -537,11 +684,11 @@ export function ProductPrices({ item }) {
       <h3>Prices per kg</h3>
       <Summary
         items={[
-          ['Avg buy', perKg(s.avgBuy)],
-          ['Avg sell', perKg(s.avgSell)],
-          ['Margin', s.avgBuy && s.avgSell ? perKg(s.margin) : '—'],
-          ['Last buy', perKg(s.lastBuy)],
-          ['Last sell', perKg(s.lastSell)],
+          ['Avg buy', perKgText(s.avgBuy)],
+          ['Avg sell', perKgText(s.avgSell)],
+          ['Margin', <Margin key="m" s={s} />],
+          ['Last buy', perKgText(s.lastBuy)],
+          ['Last sell', perKgText(s.lastSell)],
         ]}
       />
     </>
@@ -561,7 +708,7 @@ async function post(path, body) {
 
 // Version history with restore, plus the demo reset action. Both create a new server version.
 export function VersionHistory() {
-  const { workspace = 'demo', version, reload, busy } = useApp()
+  const { workspace = 'demo', version, reload, busy, notify } = useApp()
   const [list, setList] = useState(null),
     [problem, setProblem] = useState(''),
     [done, setDone] = useState(''),
@@ -570,6 +717,8 @@ export function VersionHistory() {
     [all, setAll] = useState(false)
   const base = '/api/' + workspace,
     latest = useRef(0)
+  // A save in progress elsewhere (busy) would race the restore and fail with a conflict.
+  const blocked = working || !!busy
   function load() {
     // Only the newest request may update the list, so a slow earlier response cannot win.
     const ticket = ++latest.current
@@ -589,17 +738,24 @@ export function VersionHistory() {
     return (await r.json()).version
   }
   async function run(kind, target) {
+    if (blocked) return
     setWorking(true)
     setProblem('')
     setDone('')
     try {
       const v = await current()
-      if (kind === 'reset') await post('/api/demo/reset', { version: v })
-      else await post(base + '/restore', { version: v, target })
+      const body =
+        kind === 'reset'
+          ? await post('/api/demo/reset', { version: v })
+          : await post(base + '/restore', { version: v, target })
       setConfirm(null)
-      setDone(kind === 'reset' ? 'Demo data reset.' : 'Restored version ' + target + '.')
+      const message = kind === 'reset' ? 'Demo data reset.' : 'Restored version ' + target + '.'
       if (reload) await reload()
       else location.reload()
+      // Like every other save: a toast with Undo (back to the version before this one). reload()
+      // clears older Undo offers, so this comes after it.
+      if (notify && Number.isInteger(body?.version)) notify(message, { undo: body.version })
+      else setDone(message)
       load()
     } catch (e) {
       setProblem(e.message)
@@ -613,7 +769,7 @@ export function VersionHistory() {
       <div className="pair">
         <h2>Version history</h2>
         {workspace === 'demo' && confirm !== 'reset' && (
-          <button className="btn" disabled={working || busy} onClick={() => setConfirm('reset')}>
+          <button className="btn" disabled={blocked} onClick={() => setConfirm('reset')}>
             <RotateCcw />
             Reset demo data
           </button>
@@ -630,7 +786,7 @@ export function VersionHistory() {
             <button className="btn" onClick={() => setConfirm(null)}>
               Cancel
             </button>
-            <button className="btn danger" disabled={working} onClick={() => run('reset')}>
+            <button className="btn danger" disabled={blocked} onClick={() => run('reset')}>
               {working ? 'Resetting…' : 'Reset demo data'}
             </button>
           </div>
@@ -659,7 +815,7 @@ export function VersionHistory() {
                 <span className="badge Paid">Current</span>
               ) : (
                 confirm !== v.version && (
-                  <button className="link" disabled={working} onClick={() => setConfirm(v.version)}>
+                  <button className="link" disabled={blocked} onClick={() => setConfirm(v.version)}>
                     Restore
                   </button>
                 )
@@ -677,7 +833,7 @@ export function VersionHistory() {
                   </button>
                   <button
                     className="btn danger"
-                    disabled={working}
+                    disabled={blocked}
                     onClick={() => run('restore', v.version)}
                   >
                     {working ? 'Restoring…' : 'Restore version ' + v.version}

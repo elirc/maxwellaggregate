@@ -1,0 +1,189 @@
+/* Trade form, transaction detail and printed documents, Directory and History pages (agent B).
+   Colours come only from the theme tokens defined in style.css. */
+
+/* Trade form: quantity, unit and bag weight on one row. */
+.qtyRow {
+  display: grid;
+  gap: 15px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.hint.suggested {
+  color: var(--info);
+}
+.badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+
+/* Directory and History extras. */
+.dirTable td small {
+  display: block;
+}
+.dirTable .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dirTable .late {
+  color: var(--danger);
+  font-weight: 600;
+}
+.strip {
+  padding: var(--s4) var(--s5) var(--s2);
+}
+.strip h2 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t-md);
+}
+.limitBar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin: var(--s2) 0 var(--s1);
+}
+.limitBar > i {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+}
+.limitBar.over > i {
+  background: var(--danger);
+}
+@media screen and (max-width: 640px) {
+  .dirTable .bHide {
+    display: none;
+  }
+}
+
+/* Printed documents: hidden on screen. */
+.printDocs,
+.printDoc {
+  display: none;
+}
+.docHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding-bottom: var(--s3);
+  border-bottom: 2px solid var(--brand);
+  margin-bottom: var(--s4);
+}
+.docHead > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.docHead strong {
+  font-size: 18px;
+}
+.docHead small {
+  color: var(--text-muted);
+}
+.docHead .docTitle {
+  margin-left: auto;
+  text-align: right;
+}
+.docHead .docTitle b {
+  font-size: 20px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.bankDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--s4);
+  padding: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-line;
+}
+
+@media print {
+  .noPrint {
+    display: none !important;
+  }
+  /* A chosen document (Print receipt / Print waybill) replaces everything else in the dialog. */
+  body[data-print] dialog[open] section > :not(.printDocs) {
+    display: none !important;
+  }
+  body[data-print] .printDocs {
+    display: block;
+  }
+  body[data-print='receipt'] .receiptDoc,
+  body[data-print='waybill'] .waybillDoc {
+    display: block;
+  }
+  .printDoc {
+    font-size: 12px;
+    color: var(--text);
+  }
+  .docParties {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s4);
+    margin-bottom: var(--s4);
+  }
+  .docParties > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .docParties b {
+    text-transform: uppercase;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+  }
+  .docLines {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .docLines th,
+  .docLines td {
+    border-bottom: 1px solid var(--border);
+    padding: 6px !important;
+    font-size: 11px !important;
+    text-align: left;
+  }
+  .docLines .num {
+    text-align: right;
+  }
+  .docLines tfoot td {
+    border-bottom: none;
+    text-align: right;
+  }
+  .docLines tfoot .balance td {
+    font-weight: 700;
+    border-top: 2px solid var(--text);
+  }
+  .docPayments {
+    margin-top: var(--s3);
+  }
+  .fillLines {
+    display: grid;
+    gap: var(--s5);
+    margin-top: var(--s6);
+  }
+  .fillLines span {
+    border-bottom: 1px solid var(--text);
+    padding-top: var(--s6);
+    font-size: 10px;
+  }
+  .signatures {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s6);
+    margin-top: 40px;
+  }
+  .signatures.three {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+  .signatures span {
+    border-top: 1px solid var(--text);
+    padding-top: 4px;
+    font-size: 10px;
+  }
+}

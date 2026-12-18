@@ -1,0 +1,544 @@
+/* App shell extras, Expenses, Reports, Day book, Settings and Help (agent E). Theme tokens only. */
+
+/* Header location label: the page's own <h1> is the one heading. */
+header .pageTitle {
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.42px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  header .pageTitle {
+    font-size: 18px;
+  }
+}
+/* Screen-reader text inside the header buttons must not take part in their flex layout. */
+.business .sr,
+.profile .sr,
+.searchBar .sr {
+  flex: none;
+  margin: 0;
+  max-width: none;
+}
+
+/* Search: results grouped by kind. */
+.searchCount {
+  min-height: 0;
+  margin: var(--s2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--t-sm);
+}
+.searchCount:empty {
+  display: none;
+}
+.searchGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s4) 0 var(--s1);
+  font-size: var(--t-sm);
+  font-weight: 650;
+  color: var(--text-muted);
+  text-transform: none;
+}
+.searchGroup svg {
+  color: var(--brand);
+}
+/* Notifications: the overdue group stands out. */
+.group.late h3 svg {
+  color: var(--danger);
+}
+
+/* Shared notes and tables on pages owned here. */
+.eNote {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+  background: var(--info-soft);
+  color: var(--text);
+  border-radius: 10px;
+  padding: var(--s3) var(--s4);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+.eNote svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--info);
+}
+.mOnlyBlock,
+.expenseTable .mOnlyBlock {
+  display: none;
+}
+.expenseTable td {
+  vertical-align: top;
+}
+.expenseTable td:nth-child(3) {
+  max-width: 360px;
+  white-space: normal;
+  color: var(--text-2);
+}
+@media screen and (max-width: 640px) {
+  .expenseTable .mHideCol,
+  .dueTable .mHideCol {
+    display: none;
+  }
+  .expenseTable .mOnlyBlock {
+    display: block;
+    white-space: normal;
+  }
+}
+.shares {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s3);
+}
+.shares li {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 1fr auto 52px;
+  align-items: center;
+  gap: var(--s3);
+  font-size: var(--t-md);
+}
+.shares .meter {
+  margin: 0;
+}
+.shares small {
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .shares li {
+    grid-template-columns: 1fr auto;
+  }
+  .shares .meter {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .shares small {
+    display: none;
+  }
+}
+
+/* Reports: profit and loss statement. */
+.plGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s5);
+  padding: 0 var(--s5) var(--s5);
+}
+@media (max-width: 900px) {
+  .plGrid {
+    grid-template-columns: 1fr;
+    padding: 0 var(--s4) var(--s4);
+  }
+}
+table.pl {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.pl th,
+table.pl td {
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-weight: 450;
+  white-space: normal;
+  background: none;
+}
+table.pl td.num {
+  text-align: right;
+}
+table.pl tr.plCat th {
+  padding-left: var(--s5);
+  color: var(--text-2);
+  font-size: var(--t-sm);
+}
+table.pl tr.plLess td {
+  color: var(--text-2);
+}
+table.pl tr.plSub th,
+table.pl tr.plSub td {
+  font-weight: 650;
+  border-bottom-color: var(--border-strong);
+}
+table.pl tr.plTotal th,
+table.pl tr.plTotal td {
+  font-weight: 700;
+  font-size: var(--t-lg);
+  border-bottom: 2px solid var(--text);
+}
+table.pl small {
+  color: var(--text-muted);
+  font-weight: 450;
+}
+.plGrid .hint {
+  margin-top: var(--s3);
+  line-height: 1.5;
+}
+.leagues {
+  display: grid;
+  gap: var(--s5);
+}
+.league th[scope='row'] {
+  text-align: left;
+  font-weight: 450;
+}
+.cardHead .hint {
+  margin-top: 2px;
+}
+.cardHead h2 svg {
+  vertical-align: -3px;
+  margin-right: 6px;
+  color: var(--danger);
+}
+
+/* Day book. */
+.dbControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+.dbControls label {
+  flex: 0 1 180px;
+}
+.dbTitle {
+  font-size: var(--t-lg);
+  font-weight: 650;
+  margin: var(--s2) 0 var(--s3);
+}
+.daybook h3 {
+  margin: var(--s5) 0 var(--s2);
+}
+.dbLine {
+  gap: var(--s3);
+}
+.dbLine > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.dbLine > strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dir {
+  flex: none;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 3px 7px;
+  min-width: 38px;
+  text-align: center;
+}
+.dir.in {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.dir.out {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* Settings. */
+.appearance {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.appearance legend {
+  padding: 0;
+  margin-bottom: var(--s2);
+}
+.appearance p {
+  color: var(--text-2);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin-top: var(--s4);
+}
+.choices label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s2);
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--text);
+}
+.choices label.chosen {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.choices input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.choices label:has(:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+.choices svg {
+  width: 18px;
+  height: 18px;
+  color: var(--brand);
+}
+.folder {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+  margin-top: var(--s3);
+  overflow-wrap: anywhere;
+}
+.folder svg {
+  flex: none;
+  color: var(--brand);
+}
+.folder code {
+  font-size: var(--t-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.backups {
+  list-style: none;
+  margin: var(--s3) 0;
+  padding: 0;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.backups li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--t-md);
+}
+.backups li:last-child {
+  border-bottom: 0;
+}
+.backups li span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.backups small,
+.backups li span:last-child {
+  color: var(--text-muted);
+  font-size: var(--t-sm);
+}
+
+/* Help & guide. */
+.help {
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.help .lead {
+  font-size: var(--t-md);
+  color: var(--text);
+}
+.help strong {
+  color: var(--text);
+}
+.toc {
+  margin: var(--s4) 0;
+  padding: var(--s3) var(--s4);
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+.toc ol {
+  columns: 2 200px;
+  margin: var(--s2) 0 0;
+  padding-left: 1.3em;
+}
+.toc li {
+  break-inside: avoid;
+  padding: 2px 0;
+}
+.toc .link {
+  font-size: var(--t-md);
+  text-align: left;
+}
+.helpSection {
+  margin-top: var(--s5);
+  scroll-margin-top: var(--s4);
+}
+.helpSection h3 {
+  color: var(--text);
+  margin-bottom: var(--s2);
+  scroll-margin-top: var(--s4);
+}
+.helpSection h3:focus {
+  outline: none;
+}
+.helpSection h3:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+.helpSection p,
+.helpSection ul,
+.helpSection ol {
+  margin: 0 0 var(--s3);
+}
+.helpSection ul,
+.helpSection ol {
+  padding-left: 1.3em;
+}
+.helpSection li {
+  margin-bottom: var(--s1);
+}
+.example {
+  margin: 0 0 var(--s3);
+  padding: var(--s3) var(--s4);
+  border-left: 3px solid var(--brand);
+  background: var(--brand-soft);
+  border-radius: 0 10px 10px 0;
+  color: var(--text);
+}
+.example > strong {
+  display: block;
+  margin-bottom: var(--s1);
+}
+.example p {
+  margin: 0;
+}
+.example table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.example th,
+.example td {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--brand-border);
+  background: none;
+  white-space: normal;
+  font-size: var(--t-md);
+  color: var(--text);
+}
+.example th {
+  text-align: left;
+  font-weight: 450;
+  padding-right: var(--s3);
+}
+.example tr:last-child th,
+.example tr:last-child td {
+  border-bottom: 0;
+}
+.glossary dt {
+  font-weight: 650;
+  color: var(--text);
+  margin-top: var(--s3);
+}
+.glossary dd {
+  margin: 2px 0 0;
+}
+.help details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: var(--s2) var(--s3);
+  margin-bottom: var(--s2);
+}
+.help summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}
+.help summary:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.help details p {
+  margin: var(--s2) 0 var(--s1);
+}
+
+/* Printing: letterheads show, on-screen controls hide. */
+@media print {
+  main .reportHead,
+  .daybook .reportHead {
+    display: block !important;
+    margin-bottom: 18px;
+  }
+  .dbControls,
+  .toc,
+  .searchCount {
+    display: none !important;
+  }
+  .plGrid {
+    padding: 0;
+  }
+  .leagues {
+    display: block;
+  }
+  .help details {
+    border: 0;
+  }
+}
+
+/* Row headers in report tables read like the first data cell, not like a column heading. */
+tbody th[scope='row'] {
+  background: var(--surface);
+  font-size: inherit;
+  font-weight: 600;
+  color: var(--text);
+  padding-block: 14px;
+  text-align: left;
+}
+tbody .totalRow th[scope='row'],
+tbody .totalRow td {
+  background: var(--surface-2);
+}
+.example tbody th[scope='row'] {
+  background: none;
+  font-weight: 450;
+  padding-block: 5px;
+}
+.searchMore {
+  margin: var(--s3) 0 0;
+  font-size: var(--t-sm);
+  color: var(--text-muted);
+}
+.searchMore .link {
+  display: inline;
+  font-size: inherit;
+}
+/* Day book lines: a fixed-width type or direction column, then the details. */
+.dbLine > :first-child {
+  flex: none;
+  width: 96px;
+}
+.dbLine > .dir {
+  width: auto;
+  min-width: 42px;
+  margin-right: 54px;
+}
+@media (max-width: 640px) {
+  .dbLine > :first-child {
+    width: auto;
+  }
+  .dbLine > .dir {
+    margin-right: 0;
+  }
+}

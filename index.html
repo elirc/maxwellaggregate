@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-NG">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#126444" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/mark.svg" />
     <title>CropLedger · Agricultural trading</title>
+    <script>
+      // Apply the saved colour theme before first paint (same rules as src/theme.js).
+      try {
+        var t = localStorage.getItem('theme')
+        var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#151d19'
+      } catch (e) {}
+    </script>
   </head>
   <body style="margin: 0">
     <div id="root"></div>
